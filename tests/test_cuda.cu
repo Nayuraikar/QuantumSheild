@@ -1,0 +1,187 @@
+#include "qs_cuda.h"
+#include "qs_math.h"
+#include "qs_ntt.h"
+
+#include <cuda_runtime.h>
+
+#include <cinttypes>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <initializer_list>
+
+namespace {
+
+uint32_t next_random(uint32_t &state)
+{
+    state ^= state << 13U;
+    state ^= state >> 17U;
+    state ^= state << 5U;
+    return state;
+}
+
+int report_poly_mismatch(const char *operation, int coefficient,
+                         int32_t expected, int32_t actual,
+                         uint32_t seed, const qs_poly_t &input,
+                         const qs_poly_t *second_input)
+{
+    if (expected == actual) {
+        return 0;
+    }
+    std::fprintf(stderr,
+        "CUDA mismatch: operation=%s stage=final coefficient=%d expected=%d actual=%d seed=%" PRIu32 "\ninput=",
+        operation, coefficient, expected, actual, seed);
+    for (int index = 0; index < 256; ++index) {
+        std::fprintf(stderr, "%s%d", index == 0 ? "[" : ",", input.coefficients[index]);
+    }
+    std::fprintf(stderr, "]\n");
+    if (second_input != nullptr) {
+        std::fprintf(stderr, "input_b=");
+        for (int index = 0; index < 256; ++index) {
+            std::fprintf(stderr, "%s%d", index == 0 ? "[" : ",",
+                         second_input->coefficients[index]);
+        }
+        std::fprintf(stderr, "]\n");
+    }
+    return 1;
+}
+
+int check_poly(const char *operation, const qs_poly_t &expected,
+               const qs_poly_t &actual, uint32_t seed, const qs_poly_t &input,
+               const qs_poly_t *second_input = nullptr)
+{
+    for (int index = 0; index < 256; ++index) {
+        if (expected.coefficients[index] != actual.coefficients[index]) {
+            return report_poly_mismatch(operation, index, expected.coefficients[index],
+                                        actual.coefficients[index], seed, input, second_input);
+        }
+    }
+    return 0;
+}
+
+int run_cuda_tests()
+{
+    int failures = 0;
+    constexpr uint32_t test_seed = 0x51A7E123U;
+
+    const int64_t modular_left[] = {INT64_MIN, INT64_MAX, -3329, -1, 0, 1, 3328, 3329, 5000};
+    const int64_t modular_right[] = {-7, 19, INT64_MIN, INT64_MAX, 0, -1, 2, 3, -4000};
+    constexpr std::size_t modular_count = sizeof(modular_left) / sizeof(modular_left[0]);
+    int32_t modular_output[modular_count]{};
+    for (qs_cuda_mod_operation_t operation : {QS_CUDA_MOD_REDUCE, QS_CUDA_MOD_ADD,
+                                               QS_CUDA_MOD_SUB, QS_CUDA_MOD_MUL}) {
+        if (qs_cuda_modular(operation, modular_left, modular_right,
+                            modular_output, modular_count) != 0) {
+            return 1;
+        }
+        for (std::size_t index = 0; index < modular_count; ++index) {
+            int32_t expected = 0;
+            switch (operation) {
+            case QS_CUDA_MOD_REDUCE: expected = qs_mod_reduce(modular_left[index]); break;
+            case QS_CUDA_MOD_ADD: expected = qs_mod_add(modular_left[index], modular_right[index]); break;
+            case QS_CUDA_MOD_SUB: expected = qs_mod_sub(modular_left[index], modular_right[index]); break;
+            case QS_CUDA_MOD_MUL: expected = qs_mod_mul(modular_left[index], modular_right[index]); break;
+            }
+            if (modular_output[index] != expected) {
+                std::fprintf(stderr,
+                    "CUDA mismatch: operation=modular-%d index=%zu left=%" PRId64
+                    " right=%" PRId64 " expected=%d actual=%d\n",
+                    static_cast<int>(operation), index, modular_left[index],
+                    modular_right[index], expected, modular_output[index]);
+                ++failures;
+            }
+        }
+    }
+
+    for (int case_index = 0; case_index < 6; ++case_index) {
+        uint32_t state = test_seed + static_cast<uint32_t>(case_index);
+        const uint32_t case_seed = state;
+        qs_poly_t left{};
+        qs_poly_t right{};
+        qs_poly_t gpu{};
+        qs_poly_t cpu{};
+        for (int index = 0; index < 256; ++index) {
+            if (case_index == 0) {
+                left.coefficients[index] = 0;
+                right.coefficients[index] = 0;
+            } else if (case_index == 1) {
+                left.coefficients[index] = (index % 2 == 0) ? INT16_MIN : INT16_MAX;
+                right.coefficients[index] = (index % 3 == 0) ? 3328 : -1;
+            } else {
+                left.coefficients[index] = static_cast<int16_t>(
+                    static_cast<int32_t>(next_random(state) % 65536U) - 32768);
+                right.coefficients[index] = static_cast<int16_t>(
+                    static_cast<int32_t>(next_random(state) % 65536U) - 32768);
+            }
+        }
+
+        if (qs_cuda_poly_reduce(&left, &gpu) != 0) return 1;
+        for (int index = 0; index < 256; ++index) {
+            cpu.coefficients[index] = static_cast<qs_coeff_t>(qs_mod_reduce(left.coefficients[index]));
+        }
+        failures += check_poly("polynomial-reduce", cpu, gpu, case_seed, left);
+
+        if (qs_cuda_poly_add(&left, &right, &gpu) != 0 ||
+            qs_poly_add(&left, &right, &cpu) != 0) return 1;
+        failures += check_poly("polynomial-add", cpu, gpu, case_seed, left, &right);
+
+        if (qs_cuda_poly_sub(&left, &right, &gpu) != 0 ||
+            qs_poly_sub(&left, &right, &cpu) != 0) return 1;
+        failures += check_poly("polynomial-subtract", cpu, gpu, case_seed, left, &right);
+
+        if (qs_cuda_ntt_forward(&left, &gpu) != 0 ||
+            qs_ntt_forward(&left, &cpu) != 0) return 1;
+        failures += check_poly("forward-ntt", cpu, gpu, case_seed, left);
+
+        qs_poly_t gpu_round_trip{};
+        if (qs_cuda_ntt_inverse(&gpu, &gpu_round_trip) != 0) return 1;
+        for (int index = 0; index < 256; ++index) {
+            const int32_t reduced_input = qs_mod_reduce(left.coefficients[index]);
+            if (gpu_round_trip.coefficients[index] != reduced_input) {
+                failures += report_poly_mismatch("forward-inverse-round-trip",
+                    index, reduced_input, gpu_round_trip.coefficients[index],
+                    case_seed, left, nullptr);
+                break;
+            }
+        }
+
+        if (qs_cuda_ntt_inverse(&left, &gpu) != 0 ||
+            qs_ntt_inverse(&left, &cpu) != 0) return 1;
+        failures += check_poly("inverse-ntt", cpu, gpu, case_seed, left);
+
+        qs_poly_t left_ntt{};
+        qs_poly_t right_ntt{};
+        if (qs_ntt_forward(&left, &left_ntt) != 0 ||
+            qs_ntt_forward(&right, &right_ntt) != 0 ||
+            qs_cuda_ntt_multiply(&left_ntt, &right_ntt, &gpu) != 0 ||
+            qs_ntt_multiply(&left_ntt, &right_ntt, &cpu) != 0) return 1;
+        failures += check_poly("quadratic-base-multiply", cpu, gpu, case_seed,
+                               left_ntt, &right_ntt);
+
+        if (qs_cuda_poly_mul(&left, &right, &gpu) != 0 ||
+            qs_poly_mul(&left, &right, &cpu) != 0) return 1;
+        failures += check_poly("full-negacyclic-polynomial-multiply", cpu, gpu,
+                               case_seed, left, &right);
+    }
+    return failures == 0 ? 0 : 1;
+}
+
+} // namespace
+
+int main()
+{
+    int device_count = 0;
+    if (qs_cuda_device_count(&device_count) != 0) {
+        std::fprintf(stderr, "CUDA runtime is unavailable.\n");
+        return 77;
+    }
+    if (device_count == 0) {
+        std::puts("SKIP: no CUDA device is available.");
+        return 77;
+    }
+    const int result = run_cuda_tests();
+    if (result == 0) {
+        std::puts("All CUDA operations matched the CPU reference.");
+    }
+    return result;
+}

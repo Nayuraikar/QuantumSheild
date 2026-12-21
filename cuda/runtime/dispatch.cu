@@ -1,0 +1,238 @@
+#include "qs_cuda.h"
+
+#include "gpu_memory.cuh"
+#include "kernels/qs_cuda_kernels.cuh"
+
+#include <cuda_runtime.h>
+
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+
+namespace {
+
+constexpr std::size_t polynomial_bytes = sizeof(qs_poly_t);
+
+int release_all(void **allocations, std::size_t count, int status)
+{
+    for (std::size_t index = 0; index < count; ++index) {
+        if (qs_cuda_release(allocations[index]) != 0) {
+            status = -1;
+        }
+    }
+    return status;
+}
+
+int run_polynomial_binary(const qs_poly_t *left, const qs_poly_t *right,
+                          qs_poly_t *output, int operation)
+{
+    if (left == nullptr || right == nullptr || output == nullptr) {
+        return -1;
+    }
+    void *allocations[3] = {nullptr, nullptr, nullptr};
+    int status = 0;
+    if (qs_cuda_allocate(&allocations[0], polynomial_bytes) != 0 ||
+        qs_cuda_allocate(&allocations[1], polynomial_bytes) != 0 ||
+        qs_cuda_allocate(&allocations[2], polynomial_bytes) != 0) {
+        status = -1;
+        goto cleanup;
+    }
+    if (qs_cuda_copy_to_device(allocations[0], left, polynomial_bytes) != 0 ||
+        qs_cuda_copy_to_device(allocations[1], right, polynomial_bytes) != 0 ||
+        qs_cuda_report(qs_cuda_launch_poly(
+            static_cast<const int16_t *>(allocations[0]),
+            static_cast<const int16_t *>(allocations[1]),
+            static_cast<int16_t *>(allocations[2]), operation, nullptr),
+            "polynomial kernel launch") != 0 ||
+        qs_cuda_copy_to_host(output, allocations[2], polynomial_bytes) != 0) {
+        status = -1;
+    }
+cleanup:
+    return release_all(allocations, 3U, status);
+}
+
+int run_transform(const qs_poly_t *input, qs_poly_t *output, bool inverse)
+{
+    if (input == nullptr || output == nullptr) {
+        return -1;
+    }
+    void *allocations[2] = {nullptr, nullptr};
+    int status = 0;
+    if (qs_cuda_allocate(&allocations[0], polynomial_bytes) != 0 ||
+        qs_cuda_allocate(&allocations[1], polynomial_bytes) != 0) {
+        status = -1;
+        goto cleanup;
+    }
+    if (qs_cuda_copy_to_device(allocations[0], input, polynomial_bytes) != 0) {
+        status = -1;
+        goto cleanup;
+    }
+    status = qs_cuda_report(inverse
+        ? qs_cuda_launch_ntt_inverse(static_cast<const int16_t *>(allocations[0]),
+                                     static_cast<int16_t *>(allocations[1]), nullptr)
+        : qs_cuda_launch_ntt_forward(static_cast<const int16_t *>(allocations[0]),
+                                     static_cast<int16_t *>(allocations[1]), nullptr),
+        inverse ? "inverse NTT launch" : "forward NTT launch");
+    if (status == 0) {
+        status = qs_cuda_copy_to_host(output, allocations[1], polynomial_bytes);
+    }
+cleanup:
+    return release_all(allocations, 2U, status);
+}
+
+int run_ntt_binary(const qs_poly_t *left, const qs_poly_t *right,
+                   qs_poly_t *output, bool complete_polynomial_product)
+{
+    if (left == nullptr || right == nullptr || output == nullptr) {
+        return -1;
+    }
+    void *allocations[6] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+    const std::size_t allocation_count = complete_polynomial_product ? 6U : 3U;
+    int status = 0;
+    for (std::size_t index = 0; index < allocation_count; ++index) {
+        if (qs_cuda_allocate(&allocations[index], polynomial_bytes) != 0) {
+            status = -1;
+            goto cleanup;
+        }
+    }
+    if (qs_cuda_copy_to_device(allocations[0], left, polynomial_bytes) != 0 ||
+        qs_cuda_copy_to_device(allocations[1], right, polynomial_bytes) != 0) {
+        status = -1;
+        goto cleanup;
+    }
+    if (complete_polynomial_product) {
+        status = qs_cuda_report(qs_cuda_launch_poly_mul(
+            static_cast<const int16_t *>(allocations[0]),
+            static_cast<const int16_t *>(allocations[1]),
+            static_cast<int16_t *>(allocations[2]),
+            static_cast<int16_t *>(allocations[3]),
+            static_cast<int16_t *>(allocations[4]),
+            static_cast<int16_t *>(allocations[5]), nullptr), "polynomial product launch");
+    } else {
+        status = qs_cuda_report(qs_cuda_launch_ntt_multiply(
+            static_cast<const int16_t *>(allocations[0]),
+            static_cast<const int16_t *>(allocations[1]),
+            static_cast<int16_t *>(allocations[2]), nullptr), "NTT base multiplication launch");
+    }
+    if (status == 0) {
+        status = qs_cuda_copy_to_host(output, allocations[2], polynomial_bytes);
+    }
+cleanup:
+    return release_all(allocations, allocation_count, status);
+}
+
+} // namespace
+
+extern "C" int qs_cuda_device_count(int *count)
+{
+    if (count == nullptr) {
+        return -1;
+    }
+    const cudaError_t result = cudaGetDeviceCount(count);
+    if (result == cudaErrorNoDevice || result == cudaErrorInsufficientDriver) {
+        *count = 0;
+        (void)cudaGetLastError();
+        return 0;
+    }
+    return qs_cuda_report(result, "cudaGetDeviceCount");
+}
+
+extern "C" int qs_cuda_modular(qs_cuda_mod_operation_t operation,
+                               const int64_t *left, const int64_t *right,
+                               int32_t *output, std::size_t count)
+{
+    if ((count != 0U && (left == nullptr || output == nullptr)) ||
+        (operation != QS_CUDA_MOD_REDUCE && operation != QS_CUDA_MOD_ADD &&
+         operation != QS_CUDA_MOD_SUB && operation != QS_CUDA_MOD_MUL) ||
+        (operation != QS_CUDA_MOD_REDUCE && count != 0U && right == nullptr)) {
+        return -1;
+    }
+    if (count == 0U) {
+        return 0;
+    }
+    if (count > std::numeric_limits<std::size_t>::max() / sizeof(int64_t)) {
+        std::fprintf(stderr, "QuantumShield CUDA error: modular input count overflows byte size.\n");
+        return -1;
+    }
+    void *allocations[3] = {nullptr, nullptr, nullptr};
+    int status = 0;
+    const std::size_t input_bytes = count * sizeof(int64_t);
+    const std::size_t output_bytes = count * sizeof(int32_t);
+    if (qs_cuda_allocate(&allocations[0], input_bytes) != 0 ||
+        (operation != QS_CUDA_MOD_REDUCE && qs_cuda_allocate(&allocations[1], input_bytes) != 0) ||
+        qs_cuda_allocate(&allocations[2], output_bytes) != 0) {
+        status = -1;
+        goto cleanup;
+    }
+    if (qs_cuda_copy_to_device(allocations[0], left, input_bytes) != 0 ||
+        (operation != QS_CUDA_MOD_REDUCE &&
+         qs_cuda_copy_to_device(allocations[1], right, input_bytes) != 0) ||
+        qs_cuda_report(qs_cuda_launch_modular(
+            static_cast<const int64_t *>(allocations[0]),
+            static_cast<const int64_t *>(allocations[1]),
+            static_cast<int32_t *>(allocations[2]), count,
+            static_cast<int>(operation), nullptr), "modular kernel launch") != 0 ||
+        qs_cuda_copy_to_host(output, allocations[2], output_bytes) != 0) {
+        status = -1;
+    }
+cleanup:
+    return release_all(allocations, 3U, status);
+}
+
+extern "C" int qs_cuda_poly_reduce(const qs_poly_t *input, qs_poly_t *output)
+{
+    if (input == nullptr || output == nullptr) {
+        return -1;
+    }
+    void *allocations[2] = {nullptr, nullptr};
+    int status = 0;
+    if (qs_cuda_allocate(&allocations[0], polynomial_bytes) != 0 ||
+        qs_cuda_allocate(&allocations[1], polynomial_bytes) != 0) {
+        status = -1;
+        goto cleanup;
+    }
+    if (qs_cuda_copy_to_device(allocations[0], input, polynomial_bytes) != 0 ||
+        qs_cuda_report(qs_cuda_launch_poly_reduce(
+            static_cast<const int16_t *>(allocations[0]),
+            static_cast<int16_t *>(allocations[1]), nullptr), "polynomial reduction launch") != 0 ||
+        qs_cuda_copy_to_host(output, allocations[1], polynomial_bytes) != 0) {
+        status = -1;
+    }
+cleanup:
+    return release_all(allocations, 2U, status);
+}
+
+extern "C" int qs_cuda_poly_add(const qs_poly_t *left, const qs_poly_t *right,
+                                qs_poly_t *output)
+{
+    return run_polynomial_binary(left, right, output, 1);
+}
+
+extern "C" int qs_cuda_poly_sub(const qs_poly_t *left, const qs_poly_t *right,
+                                qs_poly_t *output)
+{
+    return run_polynomial_binary(left, right, output, 2);
+}
+
+extern "C" int qs_cuda_ntt_forward(const qs_poly_t *input, qs_poly_t *output)
+{
+    return run_transform(input, output, false);
+}
+
+extern "C" int qs_cuda_ntt_inverse(const qs_poly_t *input, qs_poly_t *output)
+{
+    return run_transform(input, output, true);
+}
+
+extern "C" int qs_cuda_ntt_multiply(const qs_poly_t *left, const qs_poly_t *right,
+                                    qs_poly_t *output)
+{
+    return run_ntt_binary(left, right, output, false);
+}
+
+extern "C" int qs_cuda_poly_mul(const qs_poly_t *left, const qs_poly_t *right,
+                                qs_poly_t *output)
+{
+    return run_ntt_binary(left, right, output, true);
+}

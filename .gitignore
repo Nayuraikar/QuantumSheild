@@ -1,0 +1,8 @@
+/build/
+/build-*/
+/cmake-build-*/
+/experiments/results/*
+!/experiments/results/.gitkeep
+__pycache__/
+*.py[cod]
+.DS_Store
