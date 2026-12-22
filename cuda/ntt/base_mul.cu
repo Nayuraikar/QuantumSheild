@@ -1,6 +1,8 @@
 #include "../math/modular.cuh"
 #include "kernels/qs_cuda_kernels.cuh"
 
+#include <limits>
+
 namespace {
 
 __device__ unsigned int bit_reverse_7(unsigned int value)
@@ -45,11 +47,43 @@ __global__ void base_multiply_kernel(const int16_t *left, const int16_t *right,
         qs_cuda_detail::mod_mul(a0, b1), qs_cuda_detail::mod_mul(a1, b0)));
 }
 
+__global__ void base_multiply_batch_kernel(const int16_t *left, const int16_t *right,
+                                           int16_t *output, std::size_t batch_count)
+{
+    const std::size_t polynomial = blockIdx.x;
+    const unsigned int component = threadIdx.x;
+    if (polynomial >= batch_count || component >= 128U) return;
+    const std::size_t base = polynomial * 256U;
+    const unsigned int coefficient = 2U * component;
+    const int32_t gamma = modular_power(17, 2U * bit_reverse_7(component) + 1U);
+    const int32_t a0 = qs_cuda_detail::mod_reduce(left[base + coefficient]);
+    const int32_t a1 = qs_cuda_detail::mod_reduce(left[base + coefficient + 1U]);
+    const int32_t b0 = qs_cuda_detail::mod_reduce(right[base + coefficient]);
+    const int32_t b1 = qs_cuda_detail::mod_reduce(right[base + coefficient + 1U]);
+    output[base + coefficient] = static_cast<int16_t>(qs_cuda_detail::mod_add(
+        qs_cuda_detail::mod_mul(a0, b0), qs_cuda_detail::mod_mul(
+            qs_cuda_detail::mod_mul(a1, b1), gamma)));
+    output[base + coefficient + 1U] = static_cast<int16_t>(qs_cuda_detail::mod_add(
+        qs_cuda_detail::mod_mul(a0, b1), qs_cuda_detail::mod_mul(a1, b0)));
+}
+
 } // namespace
 
 cudaError_t qs_cuda_launch_ntt_multiply(const int16_t *left, const int16_t *right,
                                        int16_t *output, cudaStream_t stream)
 {
     base_multiply_kernel<<<1, 128, 0U, stream>>>(left, right, output);
+    return cudaGetLastError();
+}
+
+cudaError_t qs_cuda_launch_ntt_multiply_batch(const int16_t *left, const int16_t *right,
+                                              int16_t *output, std::size_t batch_count,
+                                              cudaStream_t stream)
+{
+    if (batch_count == 0U) return cudaSuccess;
+    if (batch_count > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        return cudaErrorInvalidValue;
+    base_multiply_batch_kernel<<<static_cast<unsigned int>(batch_count), 128, 0U, stream>>>(
+        left, right, output, batch_count);
     return cudaGetLastError();
 }
