@@ -80,29 +80,57 @@ bool same_batch(const qs_poly_t *expected, const qs_poly_t *actual,
     return true;
 }
 
+void report_awacs_status(const char *operation, qs_awacs_policy_t policy,
+                         std::size_t batch_count, std::size_t chunk_size, int status)
+{
+    std::fprintf(stderr,
+        "AWACS failure: operation=%s policy=%s batch_count=%zu chunk_size=%zu return_status=%d\n",
+        operation, policy == QS_AWACS_FIXED ? "fixed" : "rule-based",
+        batch_count, chunk_size, status);
+}
+
+void report_awacs_assertion(const char *assertion, const qs_awacs_workload_t &workload,
+                            qs_awacs_policy_t policy, std::size_t chunk_size, int status)
+{
+    std::fprintf(stderr,
+        "AWACS selector failure: assertion=%s operation=%d policy=%s batch_count=%zu chunk_size=%zu return_status=%d device=%d coefficients=%zu\n",
+        assertion, static_cast<int>(workload.operation),
+        policy == QS_AWACS_FIXED ? "fixed" : "rule-based", workload.batch_count,
+        chunk_size, status, workload.device_id, workload.coefficient_count);
+}
+
 int run_cuda_tests()
 {
     int failures = 0;
     constexpr uint32_t test_seed = 0x51A7E123U;
 
     int current_device=0;
-    if(cudaGetDevice(&current_device)!=cudaSuccess)return 1;
+    const cudaError_t current_device_status = cudaGetDevice(&current_device);
+    if(current_device_status!=cudaSuccess) {
+        std::fprintf(stderr,"CUDA test setup failure: operation=cudaGetDevice status=%d (%s)\n",
+                     static_cast<int>(current_device_status),cudaGetErrorString(current_device_status)); return 1;
+    }
     qs_awacs_workload_t aw{QS_AWACS_POLY_MULTIPLY,17,17,256,current_device,QS_AWACS_THROUGHPUT};
     qs_awacs_configuration_t ac{}; qs_awacs_decision_t ad{};
-    if(qs_awacs_select_configuration(&aw,QS_AWACS_FIXED,&ac,&ad)!=0 || ac.batch_chunk_size!=17 ||
-       ac.variant!=QS_AWACS_BATCH || qs_awacs_validate_configuration(&aw,&ac)!=0)return 1;
+    int selector_status=qs_awacs_select_configuration(&aw,QS_AWACS_FIXED,&ac,&ad);
+    if(selector_status!=0 || ac.batch_chunk_size!=17 || ac.variant!=QS_AWACS_BATCH) {
+        report_awacs_assertion("fixed selector expected chunk=17 batch variant",aw,QS_AWACS_FIXED,ac.batch_chunk_size,selector_status); return 1;
+    }
+    selector_status=qs_awacs_validate_configuration(&aw,&ac);
+    if(selector_status!=0) { report_awacs_assertion("fixed configuration validation",aw,QS_AWACS_FIXED,ac.batch_chunk_size,selector_status); return 1; }
     qs_awacs_configuration_t rule{}; qs_awacs_decision_t rd{};
-    if(qs_awacs_select_configuration(&aw,QS_AWACS_RULE_BASED,&rule,&rd)!=0 ||
-       rule.batch_chunk_size!=16 || std::strcmp(rule.configuration_id,
-       "batch-fixed128x256-c16")!=0)return 1;
+    selector_status=qs_awacs_select_configuration(&aw,QS_AWACS_RULE_BASED,&rule,&rd);
+    if(selector_status!=0 || rule.batch_chunk_size!=16 || std::strcmp(rule.configuration_id,"batch-fixed128x256-c16")!=0) {
+        report_awacs_assertion("throughput selector expected chunk=16 configuration=batch-fixed128x256-c16",aw,QS_AWACS_RULE_BASED,rule.batch_chunk_size,selector_status); return 1;
+    }
     qs_awacs_workload_t invalid=aw; invalid.coefficient_count=255;
-    if(qs_awacs_select_configuration(&invalid,QS_AWACS_FIXED,&ac,&ad)==0)return 1;
+    selector_status=qs_awacs_select_configuration(&invalid,QS_AWACS_FIXED,&ac,&ad); if(selector_status==0){ report_awacs_assertion("reject coefficient_count=255",invalid,QS_AWACS_FIXED,0,selector_status); return 1; }
     invalid=aw; invalid.operation=static_cast<qs_awacs_operation_t>(99);
-    if(qs_awacs_select_configuration(&invalid,QS_AWACS_FIXED,&ac,&ad)==0)return 1;
+    selector_status=qs_awacs_select_configuration(&invalid,QS_AWACS_FIXED,&ac,&ad); if(selector_status==0){ report_awacs_assertion("reject invalid operation",invalid,QS_AWACS_FIXED,0,selector_status); return 1; }
     invalid=aw; invalid.polynomial_count=0; invalid.batch_count=0;
-    if(qs_awacs_select_configuration(&invalid,QS_AWACS_FIXED,&ac,&ad)==0)return 1;
+    selector_status=qs_awacs_select_configuration(&invalid,QS_AWACS_FIXED,&ac,&ad); if(selector_status==0){ report_awacs_assertion("reject zero batch",invalid,QS_AWACS_FIXED,0,selector_status); return 1; }
     rule.launch_id=static_cast<qs_awacs_launch_id_t>(99);
-    if(qs_awacs_validate_configuration(&aw,&rule)==0)return 1;
+    selector_status=qs_awacs_validate_configuration(&aw,&rule); if(selector_status==0){ report_awacs_assertion("reject invalid launch id",aw,QS_AWACS_RULE_BASED,rule.batch_chunk_size,selector_status); return 1; }
 
     const int64_t modular_left[] = {INT64_MIN, INT64_MAX, -3329, -1, 0, 1, 3328, 3329, 5000};
     const int64_t modular_right[] = {-7, 19, INT64_MIN, INT64_MAX, 0, -1, 2, 3, -4000};
@@ -279,20 +307,21 @@ int run_cuda_tests()
             std::vector<qs_poly_t> chunked(batch_count);
             for(size_t chunk: {size_t(1),size_t(3),batch_count,batch_count+1}){
                 const size_t effective=chunk>batch_count?0:chunk;
-                if(qs_cuda_awacs_forward(inputs.data(),chunked.data(),batch_count,QS_AWACS_FIXED,
-                    QS_AWACS_LATENCY,effective,nullptr)!=0)return 1;
-                failures+=static_cast<int>(!same_batch(gpu_forward.data(),chunked.data(),batch_count,"AWACS chunked forward"));
-                if(qs_cuda_awacs_inverse(inputs.data(),chunked.data(),batch_count,QS_AWACS_FIXED,
-                    QS_AWACS_LATENCY,effective,nullptr)!=0)return 1;
-                failures+=static_cast<int>(!same_batch(gpu_inverse.data(),chunked.data(),batch_count,"AWACS chunked inverse"));
+                int awacs_status=qs_cuda_awacs_forward(inputs.data(),chunked.data(),batch_count,QS_AWACS_FIXED,QS_AWACS_LATENCY,effective,nullptr);
+                if(awacs_status!=0){report_awacs_status("chunked-forward-ntt",QS_AWACS_FIXED,batch_count,effective,awacs_status);return 1;}
+                if(!same_batch(gpu_forward.data(),chunked.data(),batch_count,"AWACS chunked forward")) { std::fprintf(stderr,"AWACS mismatch context: operation=chunked-forward-ntt policy=fixed batch_count=%zu chunk_size=%zu\n",batch_count,effective); ++failures; }
+                awacs_status=qs_cuda_awacs_inverse(inputs.data(),chunked.data(),batch_count,QS_AWACS_FIXED,QS_AWACS_LATENCY,effective,nullptr);
+                if(awacs_status!=0){report_awacs_status("chunked-inverse-ntt",QS_AWACS_FIXED,batch_count,effective,awacs_status);return 1;}
+                if(!same_batch(gpu_inverse.data(),chunked.data(),batch_count,"AWACS chunked inverse")) { std::fprintf(stderr,"AWACS mismatch context: operation=chunked-inverse-ntt policy=fixed batch_count=%zu chunk_size=%zu\n",batch_count,effective); ++failures; }
             }
         }
         if(batch_count==3U || batch_count==17U || batch_count==64U){
             std::vector<qs_poly_t> chunked(batch_count);
             for(size_t chunk: {size_t(1),size_t(3),batch_count,batch_count+1}){
-                if(qs_cuda_awacs_poly_mul(inputs.data(),right.data(),chunked.data(),batch_count,
-                    QS_AWACS_FIXED,QS_AWACS_LATENCY,chunk>batch_count?0:chunk,nullptr)!=0)return 1;
-                failures+=static_cast<int>(!same_batch(gpu_products.data(),chunked.data(),batch_count,"AWACS chunked product"));
+                const size_t effective=chunk>batch_count?0:chunk;
+                const int awacs_status=qs_cuda_awacs_poly_mul(inputs.data(),right.data(),chunked.data(),batch_count,QS_AWACS_FIXED,QS_AWACS_LATENCY,effective,nullptr);
+                if(awacs_status!=0){report_awacs_status("chunked-polynomial-multiply",QS_AWACS_FIXED,batch_count,effective,awacs_status);return 1;}
+                if(!same_batch(gpu_products.data(),chunked.data(),batch_count,"AWACS chunked product")) { std::fprintf(stderr,"AWACS mismatch context: operation=chunked-polynomial-multiply policy=fixed batch_count=%zu chunk_size=%zu\n",batch_count,effective); ++failures; }
             }
         }
         if (batch_count == 1U) {
@@ -323,6 +352,7 @@ int main()
         return 77;
     }
     const int result = run_cuda_tests();
+    std::fflush(nullptr);
     if (result == 0) {
         std::puts("All CUDA operations matched the CPU reference.");
     }
