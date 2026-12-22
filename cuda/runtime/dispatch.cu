@@ -156,6 +156,34 @@ cleanup:
     return release_all(allocations, allocation_count, status);
 }
 
+int run_poly_mul_batch(const qs_poly_t *left, const qs_poly_t *right,
+                       qs_poly_t *output, std::size_t batch_count)
+{
+    if (batch_count == 0U) return 0;
+    if (left == nullptr || right == nullptr || output == nullptr ||
+        batch_count > std::numeric_limits<std::size_t>::max() / polynomial_bytes ||
+        batch_count > static_cast<std::size_t>(std::numeric_limits<int>::max())) return -1;
+    const std::size_t bytes = batch_count * polynomial_bytes;
+    void *allocations[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+    int status = 0;
+    for (std::size_t i = 0; i < 5U; ++i) {
+        if (qs_cuda_allocate(&allocations[i], bytes) != 0) { status = -1; goto cleanup; }
+    }
+    if (qs_cuda_copy_to_device(allocations[0], left, bytes) != 0 ||
+        qs_cuda_copy_to_device(allocations[1], right, bytes) != 0 ||
+        qs_cuda_report(qs_cuda_launch_poly_mul_batch(
+            static_cast<const int16_t *>(allocations[0]),
+            static_cast<const int16_t *>(allocations[1]),
+            static_cast<int16_t *>(allocations[2]),
+            static_cast<int16_t *>(allocations[3]),
+            static_cast<int16_t *>(allocations[4]),
+            static_cast<int16_t *>(allocations[2]), batch_count, nullptr),
+            "batched polynomial product launch") != 0 ||
+        qs_cuda_copy_to_host(output, allocations[2], bytes) != 0) status = -1;
+cleanup:
+    return release_all(allocations, 5U, status);
+}
+
 } // namespace
 
 extern "C" int qs_cuda_device_count(int *count)
@@ -281,4 +309,10 @@ extern "C" int qs_cuda_poly_mul(const qs_poly_t *left, const qs_poly_t *right,
                                 qs_poly_t *output)
 {
     return run_ntt_binary(left, right, output, true);
+}
+
+extern "C" int qs_cuda_poly_mul_batch(const qs_poly_t *left, const qs_poly_t *right,
+                                       qs_poly_t *output, size_t batch_count)
+{
+    return run_poly_mul_batch(left, right, output, batch_count);
 }

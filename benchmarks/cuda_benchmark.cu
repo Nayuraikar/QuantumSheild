@@ -30,7 +30,7 @@ int main(int argc,char**argv){int w=20,n=100;if(argc>1)w=std::atoi(argv[1]);if(a
  if(!cpu(false,cn)||!cpu(true,cp)||!gpu(false,hn,kn,dn,en)||!gpu(true,hp,kp,dp,ep))return 1;
  std::printf("# gpu=%s cc=%d.%d cuda_runtime=%d cuda_driver=%d launch=one block, 128 threads; poly kernel metric is full NTT/base-mul/INTT sequence\n",prop.name,prop.major,prop.minor,runtime,driver);
  report("ntt_forward","cpu",cn,w,n);report("ntt_forward","gpu_h2d",hn,w,n);report("ntt_forward","gpu_kernel_sequence",kn,w,n);report("ntt_forward","gpu_d2h",dn,w,n);report("ntt_forward","gpu_end_to_end",en,w,n);report("poly_mul","cpu",cp,w,n);report("poly_mul","gpu_h2d",hp,w,n);report("poly_mul","gpu_kernel_sequence",kp,w,n);report("poly_mul","gpu_d2h",dp,w,n);report("poly_mul","gpu_end_to_end",ep,w,n);
- const size_t batches[]={1,2,4,8,16,32,64};
+ const size_t batches[]={1,2,3,4,8,16,17,32,64};
  for(const char*op:{"forward","inverse"})for(size_t batch:batches){
   std::vector<qs_poly_t> in(batch),ref(batch),out(batch);
   uint32_t seed=0xB47C123U;
@@ -51,5 +51,25 @@ int main(int argc,char**argv){int w=20,n=100;if(argc>1)w=std::atoi(argv[1]);if(a
   }
   report_batch(op,"cpu_batch_end_to_end",batch,cpu_times,w,n);report_batch(op,"gpu_batch_api_end_to_end",batch,api_times,w,n);report_batch(op,"gpu_kernel_sequence",batch,kernel_times,w,n);
   cudaFree(din);cudaFree(dout_batch);
+ }
+ for(size_t batch:batches){
+  std::vector<qs_poly_t> left(batch),right(batch),ref(batch),out(batch);
+  uint32_t seed=0x504D123U;
+  for(size_t p=0;p<batch;p++)for(int c=0;c<256;c++){seed^=seed<<13U;seed^=seed>>17U;seed^=seed<<5U;left[p].coefficients[c]=static_cast<int16_t>(static_cast<int32_t>(seed%65536U)-32768);seed^=seed<<13U;seed^=seed>>17U;seed^=seed<<5U;right[p].coefficients[c]=static_cast<int16_t>(static_cast<int32_t>(seed%65536U)-32768);}
+  for(size_t p=0;p<batch;p++)if(qs_poly_mul(&left[p],&right[p],&ref[p]))return 1;
+  std::vector<double> cpu_times,api_times,kernel_times;const size_t bytes=batch*sizeof(qs_poly_t);
+  int16_t *dl=nullptr,*dr=nullptr,*dout=nullptr,*dln=nullptr,*drn=nullptr;
+  if(!ck(cudaMalloc(&dl,bytes),"poly batch left")||!ck(cudaMalloc(&dr,bytes),"poly batch right")||!ck(cudaMalloc(&dout,bytes),"poly batch output")||!ck(cudaMalloc(&dln,bytes),"poly batch left ntt")||!ck(cudaMalloc(&drn,bytes),"poly batch right ntt"))return 1;
+  E pe;if(!pe.init())return 1;
+  for(int i=0;i<w+n;i++){
+   auto cs=std::chrono::steady_clock::now();for(size_t p=0;p<batch;p++){qs_poly_t tmp{};if(qs_poly_mul(&left[p],&right[p],&tmp))return 1;}auto ce=std::chrono::steady_clock::now();
+   auto as=std::chrono::steady_clock::now();if(qs_cuda_poly_mul_batch(left.data(),right.data(),out.data(),batch))return 1;auto ae=std::chrono::steady_clock::now();if(!same_batch(ref.data(),out.data(),batch,"poly batch API correctness"))return 1;
+   double ku=0;if(!pe.start()||!ck(cudaMemcpyAsync(dl,left.data(),bytes,cudaMemcpyHostToDevice),"poly batch H2D left")||!ck(cudaMemcpyAsync(dr,right.data(),bytes,cudaMemcpyHostToDevice),"poly batch H2D right")||!pe.stop(ku))return 1;
+   if(!pe.start()||!ck(qs_cuda_launch_poly_mul_batch(dl,dr,dout,dln,drn,dout,batch,nullptr),"poly batch kernel sequence")||!pe.stop(ku))return 1;
+   if(!ck(cudaMemcpy(out.data(),dout,bytes,cudaMemcpyDeviceToHost),"poly batch D2H")||!same_batch(ref.data(),out.data(),batch,"poly batch kernel correctness"))return 1;
+   if(i>=w){cpu_times.push_back(std::chrono::duration<double,std::micro>(ce-cs).count());api_times.push_back(std::chrono::duration<double,std::micro>(ae-as).count());kernel_times.push_back(ku);}
+  }
+  report_batch("poly_mul","cpu_batch_end_to_end",batch,cpu_times,w,n);report_batch("poly_mul","gpu_batch_api_end_to_end",batch,api_times,w,n);report_batch("poly_mul","gpu_kernel_sequence",batch,kernel_times,w,n);
+  cudaFree(dl);cudaFree(dr);cudaFree(dout);cudaFree(dln);cudaFree(drn);
  }
  cudaFree(dx);cudaFree(dy);cudaFree(dout);cudaFree(a);cudaFree(b);cudaFree(prod);cudaFreeHost(hx);cudaFreeHost(hy);cudaFreeHost(ho);return 0;}

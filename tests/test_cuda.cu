@@ -172,8 +172,12 @@ int run_cuda_tests()
         std::vector<qs_poly_t> gpu_inverse(batch_count);
         std::vector<qs_poly_t> gpu_round_trip(batch_count);
         std::vector<qs_poly_t> cpu_result(batch_count);
+        std::vector<qs_poly_t> right(batch_count);
+        std::vector<qs_poly_t> gpu_products(batch_count);
+        std::vector<qs_poly_t> cpu_products(batch_count);
         for (std::size_t polynomial = 0; polynomial < batch_count; ++polynomial) {
             uint32_t state = test_seed ^ static_cast<uint32_t>(polynomial * 0x9E3779B9U);
+            uint32_t right_state = state ^ 0xA5A5A5A5U;
             for (int coefficient = 0; coefficient < 256; ++coefficient) {
                 if (polynomial == 0U && coefficient < 4) {
                     const int16_t edges[] = {INT16_MIN, INT16_MAX, -3329, 3329};
@@ -182,7 +186,33 @@ int run_cuda_tests()
                     inputs[polynomial].coefficients[coefficient] = static_cast<int16_t>(
                         static_cast<int32_t>(next_random(state) % 65536U) - 32768);
                 }
+                if (polynomial == 0U && coefficient < 4) {
+                    const int16_t edges[] = {INT16_MAX, INT16_MIN, 3328, -3329};
+                    right[polynomial].coefficients[coefficient] = edges[coefficient];
+                } else {
+                    right[polynomial].coefficients[coefficient] = static_cast<int16_t>(
+                        static_cast<int32_t>(next_random(right_state) % 65536U) - 32768);
+                }
             }
+            if (qs_poly_mul(&inputs[polynomial], &right[polynomial],
+                            &cpu_products[polynomial]) != 0) return 1;
+        }
+        if (qs_cuda_poly_mul_batch(inputs.data(), right.data(), gpu_products.data(),
+                                   batch_count) != 0) {
+            std::fprintf(stderr, "Batched CUDA polynomial product launch failed for batch=%zu\n", batch_count);
+            return 1;
+        }
+        for (std::size_t polynomial = 0; polynomial < batch_count; ++polynomial) {
+            failures += check_poly("batched-polynomial-multiply", cpu_products[polynomial],
+                                   gpu_products[polynomial],
+                                   test_seed ^ static_cast<uint32_t>(polynomial),
+                                   inputs[polynomial], &right[polynomial]);
+        }
+        if (batch_count == 1U) {
+            qs_poly_t single{};
+            if (qs_cuda_poly_mul(&inputs[0], &right[0], &single) != 0) return 1;
+            failures += check_poly("batch-one-polynomial-multiply", single,
+                                   gpu_products[0], test_seed, inputs[0], &right[0]);
         }
         if (qs_cuda_ntt_forward_batch(inputs.data(), gpu_forward.data(), batch_count) != 0 ||
             qs_cuda_ntt_inverse_batch(inputs.data(), gpu_inverse.data(), batch_count) != 0 ||

@@ -39,6 +39,9 @@ int qs_cuda_ntt_multiply(const qs_poly_t *left, const qs_poly_t *right,
                          qs_poly_t *output);
 int qs_cuda_poly_mul(const qs_poly_t *left, const qs_poly_t *right,
                      qs_poly_t *output);
+/* Multiply corresponding entries in contiguous input/output arrays. */
+int qs_cuda_poly_mul_batch(const qs_poly_t *left, const qs_poly_t *right,
+                           qs_poly_t *output, size_t batch_count);
 
 #ifdef __cplusplus
 }
