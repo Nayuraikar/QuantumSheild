@@ -80,7 +80,6 @@ int qs_matvec_ntt_mpi_cuda(int k, size_t n, uint64_t seed,
         }
     }
 
-    const double start = MPI_Wtime();
     int status = 0;
     if (rank == 0 && qs_matvec_generate(root_keys, n, k, seed) != 0) status = -1;
     if (MPI_Bcast(&status, 1, MPI_INT, 0, MPI_COMM_WORLD) != MPI_SUCCESS) {
@@ -92,6 +91,7 @@ int qs_matvec_ntt_mpi_cuda(int k, size_t n, uint64_t seed,
         goto fail;
     }
 
+    const double start = MPI_Wtime();
     double communication = 0.0;
     const double scatter_start = MPI_Wtime();
     if (MPI_Scatterv(root_keys, key_counts, key_offsets, MPI_BYTE, local_keys,

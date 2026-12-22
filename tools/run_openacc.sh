@@ -12,7 +12,7 @@ META_FLAGS=(
     -DQS_SOURCE_DIRTY=\"unknown\"
     -DQS_BUILD_TYPE=\"Release\"
     -DQS_COMPILER=\"GCC-13\"
-    -DQS_BUILD_FLAGS=\"$BUILD_FLAGS\"
+    "-DQS_BUILD_FLAGS=\"$BUILD_FLAGS\""
 )
 
 FLAGS=(
