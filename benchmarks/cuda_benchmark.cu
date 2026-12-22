@@ -7,69 +7,76 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <numeric>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
+
+#ifndef QS_SOURCE_REVISION
+#define QS_SOURCE_REVISION "unknown"
+#endif
+#ifndef QS_BUILD_TYPE
+#define QS_BUILD_TYPE "unspecified"
+#endif
 
 namespace {
 bool ck(cudaError_t e,const char*w){if(e==cudaSuccess)return true;std::fprintf(stderr,"%s: %s\n",w,cudaGetErrorString(e));return false;}
-struct E{cudaEvent_t s=nullptr,t=nullptr;bool init(){return ck(cudaEventCreate(&s),"event")&&ck(cudaEventCreate(&t),"event");}~E(){if(s)cudaEventDestroy(s);if(t)cudaEventDestroy(t);}bool start(){return ck(cudaEventRecord(s),"record start");}bool stop(double&u){float m;return ck(cudaEventRecord(t),"record stop")&&ck(cudaEventSynchronize(t),"sync event")&&ck(cudaEventElapsedTime(&m,s,t),"elapsed")&&(u=m*1000.,true);}};
-struct S{double mean,med,sd,mn,mx,p95;};
-S summarize(std::vector<double>v){std::sort(v.begin(),v.end());double a=0;for(double x:v)a+=x;double m=a/v.size(),q=0;for(double x:v)q+=(x-m)*(x-m);return{m,(v[(v.size()-1)/2]+v[v.size()/2])/2,std::sqrt(q/v.size()),v.front(),v.back(),v[static_cast<size_t>(std::ceil(.95*v.size()))-1]};}
-void report(const char*op,const char*metric,const std::vector<double>&v,int w,int n){S s=summarize(v);std::printf("{\"op\":\"%s\",\"metric\":\"%s\",\"warmup\":%d,\"iterations\":%d,\"unit\":\"us\",\"mean\":%.3f,\"median\":%.3f,\"stddev\":%.3f,\"min\":%.3f,\"max\":%.3f,\"p95\":%.3f}\n",op,metric,w,n,s.mean,s.med,s.sd,s.mn,s.mx,s.p95);}
-bool same(const qs_poly_t&a,const qs_poly_t&b,const char*n){for(int i=0;i<256;i++)if(a.coefficients[i]!=b.coefficients[i]){std::fprintf(stderr,"%s mismatch at %d\n",n,i);return false;}return true;}
-bool same_batch(const qs_poly_t*expected,const qs_poly_t*actual,size_t count,const char*name){for(size_t p=0;p<count;p++)if(!same(expected[p],actual[p],name)){std::fprintf(stderr,"%s polynomial=%zu\n",name,p);return false;}return true;}
-void report_batch(const char*op,const char*metric,size_t batch,const std::vector<double>&v,int w,int n){S s=summarize(v);std::printf("{\"op\":\"%s\",\"metric\":\"%s\",\"batch\":%zu,\"warmup\":%d,\"iterations\":%d,\"unit\":\"us\",\"mean\":%.3f,\"median\":%.3f,\"stddev\":%.3f,\"p95\":%.3f,\"per_polynomial_median\":%.3f,\"throughput_polynomials_per_second\":%.3f}\n",op,metric,batch,w,n,s.mean,s.med,s.sd,s.p95,s.med/static_cast<double>(batch),1.0e6*static_cast<double>(batch)/s.med);}
+struct Events { cudaEvent_t a=nullptr,b=nullptr; ~Events(){if(a)cudaEventDestroy(a);if(b)cudaEventDestroy(b);} bool init(){return ck(cudaEventCreate(&a),"event")&&ck(cudaEventCreate(&b),"event");} bool begin(){return ck(cudaEventRecord(a,0),"event begin");} bool end(double&us){float ms=0;return ck(cudaEventRecord(b,0),"event end")&&ck(cudaEventSynchronize(b),"event synchronize")&&ck(cudaEventElapsedTime(&ms,a,b),"event elapsed")&&(us=ms*1000.0,true);} };
+struct Stats { double mean,median,sd,min,max,p95; };
+Stats stats(std::vector<double> x){std::sort(x.begin(),x.end());double sum=std::accumulate(x.begin(),x.end(),0.0),m=sum/x.size(),q=0;for(double v:x)q+=(v-m)*(v-m);return{m,(x[(x.size()-1)/2]+x[x.size()/2])/2,std::sqrt(q/x.size()),x.front(),x.back(),x[static_cast<size_t>(std::ceil(.95*x.size()))-1]};}
+bool equal(const qs_poly_t&a,const qs_poly_t&b){for(int i=0;i<256;i++)if(a.coefficients[i]!=b.coefficients[i])return false;return true;}
+bool equal_batch(const std::vector<qs_poly_t>&a,const std::vector<qs_poly_t>&b){if(a.size()!=b.size())return false;for(size_t i=0;i<a.size();i++)if(!equal(a[i],b[i]))return false;return true;}
+uint32_t next(uint32_t&x){x^=x<<13U;x^=x>>17U;x^=x<<5U;return x;}
+struct Arm {std::string label;qs_awacs_policy_t policy;size_t chunk;bool default_selection;};
+struct Case {std::string op;size_t batch;Arm arm;std::vector<qs_poly_t> left,right,reference;};
+bool launch_case(const Case&c,int16_t*in,int16_t*right,int16_t*out,int16_t*a,int16_t*b,int16_t*p,size_t chunk){
+ for(size_t off=0;off<c.batch;off+=chunk){const size_t n=std::min(chunk,c.batch-off);int16_t*x=in+off*256,*y=right+off*256,*z=out+off*256,*aa=a+off*256,*bb=b+off*256,*pp=p+off*256;cudaError_t e;
+  if(c.op=="forward")e=qs_cuda_launch_ntt_forward_batch(x,z,n,0);
+  else if(c.op=="inverse")e=qs_cuda_launch_ntt_inverse_batch(x,z,n,0);
+  else e=qs_cuda_launch_poly_mul_batch(x,y,z,aa,bb,pp,n,0);
+  if(e!=cudaSuccess)return false;
+ }return true;
 }
-int main(int argc,char**argv){int w=20,n=100;if(argc>1)w=std::atoi(argv[1]);if(argc>2)n=std::atoi(argv[2]);if(w<0||n<100){std::fprintf(stderr,"usage: qs_cuda_benchmark [warmup>=0] [iterations>=100]\n");return 2;}
- int count=0,dev=0;if(qs_cuda_device_count(&count)||!count){std::fprintf(stderr,"CUDA device required\n");return 2;}cudaDeviceProp prop{};int runtime=0,driver=0;if(!ck(cudaGetDevice(&dev),"device")||!ck(cudaGetDeviceProperties(&prop,dev),"properties")||!ck(cudaRuntimeGetVersion(&runtime),"runtime version")||!ck(cudaDriverGetVersion(&driver),"driver version"))return 1;
- qs_poly_t x{},y{},refn{},refp{};for(int i=0;i<256;i++){x.coefficients[i]=(i*19+7)%3329;y.coefficients[i]=(i*31+3)%3329;}if(qs_ntt_forward(&x,&refn)||qs_poly_mul(&x,&y,&refp))return 1;
- qs_poly_t *hx=nullptr,*hy=nullptr,*ho=nullptr;if(!ck(cudaHostAlloc(&hx,sizeof(*hx),0),"pinned host")||!ck(cudaHostAlloc(&hy,sizeof(*hy),0),"pinned host")||!ck(cudaHostAlloc(&ho,sizeof(*ho),0),"pinned host"))return 1;*hx=x;*hy=y;
- int16_t *dx=nullptr,*dy=nullptr,*dout=nullptr,*a=nullptr,*b=nullptr,*prod=nullptr;size_t z=sizeof(qs_poly_t);if(!ck(cudaMalloc(&dx,z),"malloc")||!ck(cudaMalloc(&dy,z),"malloc")||!ck(cudaMalloc(&dout,z),"malloc")||!ck(cudaMalloc(&a,z),"malloc")||!ck(cudaMalloc(&b,z),"malloc")||!ck(cudaMalloc(&prod,z),"malloc"))return 1;
- E e;if(!e.init())return 1;std::vector<double> cn,cp,hn,kn,dn,en,hp,kp,dp,ep;qs_poly_t got{};
- auto cpu=[&](bool poly,std::vector<double>&v){for(int i=0;i<w+n;i++){qs_poly_t o{};auto s=std::chrono::steady_clock::now();int r=poly?qs_poly_mul(&x,&y,&o):qs_ntt_forward(&x,&o);auto t=std::chrono::steady_clock::now();if(r)return false;if(i>=w)v.push_back(std::chrono::duration<double,std::micro>(t-s).count());}return true;};
- auto gpu=[&](bool poly,std::vector<double>&h,std::vector<double>&k,std::vector<double>&d,std::vector<double>&ee){for(int i=0;i<w+n;i++){double hu=0,ku=0,du=0;auto wall=std::chrono::steady_clock::now();if(!e.start()||!ck(cudaMemcpyAsync(dx,hx,z,cudaMemcpyHostToDevice),"H2D x")||(poly&&!ck(cudaMemcpyAsync(dy,hy,z,cudaMemcpyHostToDevice),"H2D y"))||!e.stop(hu))return false;if(!e.start())return false;cudaError_t r=poly?qs_cuda_launch_poly_mul(dx,dy,dout,a,b,prod,nullptr):qs_cuda_launch_ntt_forward(dx,dout,nullptr);if(!ck(r,"kernel sequence")||!e.stop(ku))return false;if(!e.start()||!ck(cudaMemcpyAsync(ho,dout,z,cudaMemcpyDeviceToHost),"D2H")||!e.stop(du))return false;auto end=std::chrono::steady_clock::now();if(i==w){got=*ho;if(!same(poly?refp:refn,got,poly?"poly mul":"NTT"))return false;}if(i>=w){h.push_back(hu);k.push_back(ku);d.push_back(du);ee.push_back(std::chrono::duration<double,std::micro>(end-wall).count());}}return true;};
- if(!cpu(false,cn)||!cpu(true,cp)||!gpu(false,hn,kn,dn,en)||!gpu(true,hp,kp,dp,ep))return 1;
- std::printf("# gpu=%s cc=%d.%d cuda_runtime=%d cuda_driver=%d launch=one block, 128 threads; poly kernel metric is full NTT/base-mul/INTT sequence\n",prop.name,prop.major,prop.minor,runtime,driver);
- report("ntt_forward","cpu",cn,w,n);report("ntt_forward","gpu_h2d",hn,w,n);report("ntt_forward","gpu_kernel_sequence",kn,w,n);report("ntt_forward","gpu_d2h",dn,w,n);report("ntt_forward","gpu_end_to_end",en,w,n);report("poly_mul","cpu",cp,w,n);report("poly_mul","gpu_h2d",hp,w,n);report("poly_mul","gpu_kernel_sequence",kp,w,n);report("poly_mul","gpu_d2h",dp,w,n);report("poly_mul","gpu_end_to_end",ep,w,n);
- const size_t batches[]={1,2,3,4,8,16,17,32,64};
- for(const char*op:{"forward","inverse"})for(size_t batch:batches){
-  std::vector<qs_poly_t> in(batch),ref(batch),out(batch);
-  uint32_t seed=0xB47C123U;
-  for(size_t p=0;p<batch;p++)for(int c=0;c<256;c++){seed^=seed<<13U;seed^=seed>>17U;seed^=seed<<5U;in[p].coefficients[c]=static_cast<int16_t>(static_cast<int32_t>(seed%65536U)-32768);}
-  for(size_t p=0;p<batch;p++)if((op[0]=='f'?qs_ntt_forward(&in[p],&ref[p]):qs_ntt_inverse(&in[p],&ref[p]))!=0)return 1;
-  if((op[0]=='f'?qs_cuda_ntt_forward_batch(in.data(),out.data(),batch):qs_cuda_ntt_inverse_batch(in.data(),out.data(),batch))!=0||!same_batch(ref.data(),out.data(),batch,"batch correctness"))return 1;
-  std::vector<double> cpu_times,api_times,kernel_times;
-  const size_t bytes=batch*sizeof(qs_poly_t);int16_t *din=nullptr,*dout_batch=nullptr;
-  if(!ck(cudaMalloc(&din,bytes),"batch input allocation")||!ck(cudaMalloc(&dout_batch,bytes),"batch output allocation"))return 1;
-  E be;if(!be.init())return 1;
-  for(int i=0;i<w+n;i++){
-   auto cs=std::chrono::steady_clock::now();for(size_t p=0;p<batch;p++){qs_poly_t tmp{};if((op[0]=='f'?qs_ntt_forward(&in[p],&tmp):qs_ntt_inverse(&in[p],&tmp))!=0)return 1;}auto ce=std::chrono::steady_clock::now();
-   auto as=std::chrono::steady_clock::now();if((op[0]=='f'?qs_cuda_ntt_forward_batch(in.data(),out.data(),batch):qs_cuda_ntt_inverse_batch(in.data(),out.data(),batch))!=0)return 1;auto ae=std::chrono::steady_clock::now();if(!same_batch(ref.data(),out.data(),batch,"batch API correctness"))return 1;
-   double ku=0;if(!be.start()||!ck(cudaMemcpyAsync(din,in.data(),bytes,cudaMemcpyHostToDevice),"batch H2D")||!be.stop(ku))return 1;
-   if(!be.start())return 1;cudaError_t launch=op[0]=='f'?qs_cuda_launch_ntt_forward_batch(din,dout_batch,batch,nullptr):qs_cuda_launch_ntt_inverse_batch(din,dout_batch,batch,nullptr);if(!ck(launch,"batch kernel sequence")||!be.stop(ku))return 1;
-   if(!ck(cudaMemcpy(out.data(),dout_batch,bytes,cudaMemcpyDeviceToHost),"batch D2H")||!same_batch(ref.data(),out.data(),batch,"batch kernel correctness"))return 1;
-   if(i>=w){cpu_times.push_back(std::chrono::duration<double,std::micro>(ce-cs).count());api_times.push_back(std::chrono::duration<double,std::micro>(ae-as).count());kernel_times.push_back(ku);}
-  }
-  report_batch(op,"cpu_batch_end_to_end",batch,cpu_times,w,n);report_batch(op,"gpu_batch_api_end_to_end",batch,api_times,w,n);report_batch(op,"gpu_kernel_sequence",batch,kernel_times,w,n);
-  cudaFree(din);cudaFree(dout_batch);
+int api_case(const Case&c,std::vector<qs_poly_t>&out,qs_awacs_decision_t&d){const size_t chunk=c.arm.default_selection?0:c.arm.chunk;if(c.op=="forward")return qs_cuda_awacs_forward(c.left.data(),out.data(),c.batch,c.arm.policy,QS_AWACS_THROUGHPUT,chunk,&d);if(c.op=="inverse")return qs_cuda_awacs_inverse(c.left.data(),out.data(),c.batch,c.arm.policy,QS_AWACS_THROUGHPUT,chunk,&d);return qs_cuda_awacs_poly_mul(c.left.data(),c.right.data(),out.data(),c.batch,c.arm.policy,QS_AWACS_THROUGHPUT,chunk,&d);}
+std::string run_id(){char b[40];std::time_t t=std::time(nullptr);std::tm tmv{};gmtime_r(&t,&tmv);std::strftime(b,sizeof(b),"%Y%m%dT%H%M%SZ",&tmv);return std::string(b)+"-"+std::to_string(static_cast<long long>(getpid()));}
+}
+
+int main(int argc,char**argv){
+ int warmup=20,iterations=100;std::string outdir;for(int i=1;i<argc;i++){if(!std::strcmp(argv[i],"--warmup")&&i+1<argc)warmup=std::atoi(argv[++i]);else if(!std::strcmp(argv[i],"--iterations")&&i+1<argc)iterations=std::atoi(argv[++i]);else if(!std::strcmp(argv[i],"--output")&&i+1<argc)outdir=argv[++i];else{std::fprintf(stderr,"usage: qs_cuda_benchmark [--warmup N] [--iterations N] [--output DIR]\n");return 2;}}
+ if(warmup<0||iterations<1){std::fprintf(stderr,"warmup must be >=0 and iterations >=1\n");return 2;}const std::string id=run_id();if(outdir.empty())outdir="results/awacs-"+id;if(mkdir("results",0755)!=0&&access("results",F_OK)!=0){std::perror("mkdir results");return 1;}if(mkdir(outdir.c_str(),0755)!=0){std::perror("mkdir output directory (must be new)");return 1;}
+ int dev=0,count=0,rt=0,driver=0;if(!ck(cudaGetDevice(&dev),"device")||!ck(cudaGetDeviceCount(&count),"device count")||count<=0){std::fprintf(stderr,"CUDA device required\n");return 2;}cudaDeviceProp prop{};if(!ck(cudaGetDeviceProperties(&prop,dev),"properties")||!ck(cudaRuntimeGetVersion(&rt),"runtime")||!ck(cudaDriverGetVersion(&driver),"driver"))return 2;
+ char compiler[128];std::snprintf(compiler,sizeof(compiler),"nvcc-%d.%d",__CUDACC_VER_MAJOR__,__CUDACC_VER_MINOR__);const std::string file=outdir+"/observations.csv";FILE*f=std::fopen(file.c_str(),"wx");if(!f){std::perror("create observations.csv");return 1;}
+ std::fprintf(f,"run_id,revision,operation,policy,policy_version,configuration_id,batch_size,chunk_size,device_id,gpu_model,compute_capability,cuda_runtime,cuda_driver,compiler,build_type,warmup_count,iteration_count,metric,observation,latency_us,throughput_poly_per_s,amortized_us_per_poly,valid\n");
+ std::printf("run=%s output=%s gpu=%s device=%d cc=%d.%d runtime=%d driver=%d compiler=%s revision=%s\n",id.c_str(),outdir.c_str(),prop.name,dev,prop.major,prop.minor,rt,driver,compiler,QS_SOURCE_REVISION);
+ const size_t batches[]={1,2,3,4,8,16,17,32,64},chunks[]={1,2,3,4,8,16,32,64};std::vector<Case> cases;
+ for(const char*op:{"forward","inverse","poly_mul"})for(size_t n:batches){
+  Case base;base.op=op;base.batch=n;base.left.resize(n);base.right.resize(n);base.reference.resize(n);uint32_t seed=0xA71C2026U^static_cast<uint32_t>(n);
+  for(size_t p=0;p<n;p++)for(int j=0;j<256;j++){base.left[p].coefficients[j]=static_cast<int16_t>(static_cast<int32_t>(next(seed)%65536U)-32768);base.right[p].coefficients[j]=static_cast<int16_t>(static_cast<int32_t>(next(seed)%65536U)-32768);}
+  for(size_t p=0;p<n;p++){int r=!std::strcmp(op,"forward")?qs_ntt_forward(&base.left[p],&base.reference[p]):!std::strcmp(op,"inverse")?qs_ntt_inverse(&base.left[p],&base.reference[p]):qs_poly_mul(&base.left[p],&base.right[p],&base.reference[p]);if(r){std::fprintf(stderr,"CPU reference failed\n");return 1;}}
+  for(size_t c:chunks)if(c<=n)cases.push_back(Case{op,n,Arm{c==n?"fixed-explicit-same-config-default":"fixed-explicit",QS_AWACS_FIXED,c,false},base.left,base.right,base.reference});
+  cases.push_back(Case{op,n,Arm{"fixed-default",QS_AWACS_FIXED,0,true},base.left,base.right,base.reference});
+  cases.push_back(Case{op,n,Arm{n>16?"rule-based":"rule-policy-overhead-same-config",QS_AWACS_RULE_BASED,0,true},base.left,base.right,base.reference});
  }
- for(size_t batch:batches){
-  std::vector<qs_poly_t> left(batch),right(batch),ref(batch),out(batch);
-  uint32_t seed=0x504D123U;
-  for(size_t p=0;p<batch;p++)for(int c=0;c<256;c++){seed^=seed<<13U;seed^=seed>>17U;seed^=seed<<5U;left[p].coefficients[c]=static_cast<int16_t>(static_cast<int32_t>(seed%65536U)-32768);seed^=seed<<13U;seed^=seed>>17U;seed^=seed<<5U;right[p].coefficients[c]=static_cast<int16_t>(static_cast<int32_t>(seed%65536U)-32768);}
-  for(size_t p=0;p<batch;p++)if(qs_poly_mul(&left[p],&right[p],&ref[p]))return 1;
-  std::vector<double> cpu_times,api_times,kernel_times;const size_t bytes=batch*sizeof(qs_poly_t);
-  int16_t *dl=nullptr,*dr=nullptr,*dout=nullptr,*dln=nullptr,*drn=nullptr;
-  if(!ck(cudaMalloc(&dl,bytes),"poly batch left")||!ck(cudaMalloc(&dr,bytes),"poly batch right")||!ck(cudaMalloc(&dout,bytes),"poly batch output")||!ck(cudaMalloc(&dln,bytes),"poly batch left ntt")||!ck(cudaMalloc(&drn,bytes),"poly batch right ntt"))return 1;
-  E pe;if(!pe.init())return 1;
-  for(int i=0;i<w+n;i++){
-   auto cs=std::chrono::steady_clock::now();for(size_t p=0;p<batch;p++){qs_poly_t tmp{};if(qs_poly_mul(&left[p],&right[p],&tmp))return 1;}auto ce=std::chrono::steady_clock::now();
-   auto as=std::chrono::steady_clock::now();if(qs_cuda_poly_mul_batch(left.data(),right.data(),out.data(),batch))return 1;auto ae=std::chrono::steady_clock::now();if(!same_batch(ref.data(),out.data(),batch,"poly batch API correctness"))return 1;
-   double ku=0;if(!pe.start()||!ck(cudaMemcpyAsync(dl,left.data(),bytes,cudaMemcpyHostToDevice),"poly batch H2D left")||!ck(cudaMemcpyAsync(dr,right.data(),bytes,cudaMemcpyHostToDevice),"poly batch H2D right")||!pe.stop(ku))return 1;
-   if(!pe.start()||!ck(qs_cuda_launch_poly_mul_batch(dl,dr,dout,dln,drn,dout,batch,nullptr),"poly batch kernel sequence")||!pe.stop(ku))return 1;
-   if(!ck(cudaMemcpy(out.data(),dout,bytes,cudaMemcpyDeviceToHost),"poly batch D2H")||!same_batch(ref.data(),out.data(),batch,"poly batch kernel correctness"))return 1;
-   if(i>=w){cpu_times.push_back(std::chrono::duration<double,std::micro>(ce-cs).count());api_times.push_back(std::chrono::duration<double,std::micro>(ae-as).count());kernel_times.push_back(ku);}
+ // Deterministic Fisher-Yates interleaving, fixed seed; cases remain reproducible.
+ uint32_t order_seed=0x51534157U;for(size_t i=cases.size();i>1;i--)std::swap(cases[i-1],cases[next(order_seed)%i]);
+ for(Case&c:cases){
+  std::vector<qs_poly_t> apiout(c.batch);qs_awacs_decision_t decision{};if(api_case(c,apiout,decision)!=0||!equal_batch(c.reference,apiout)){std::fprintf(stderr,"API correctness invalid: %s %s batch=%zu\n",c.op.c_str(),c.arm.label.c_str(),c.batch);continue;}
+  const size_t actual_chunk=decision.chunk_size;const size_t bytes=c.batch*sizeof(qs_poly_t);int16_t *di=nullptr,*dr=nullptr,*doo=nullptr,*a=nullptr,*b=nullptr,*p=nullptr;
+  if(!ck(cudaMalloc(&di,bytes),"input allocation")||!ck(cudaMalloc(&dr,bytes),"right allocation")||!ck(cudaMalloc(&doo,bytes),"output allocation")||!ck(cudaMalloc(&a,bytes),"scratch allocation")||!ck(cudaMalloc(&b,bytes),"scratch allocation")||!ck(cudaMalloc(&p,bytes),"scratch allocation")){std::fclose(f);return 1;}
+  if(!ck(cudaMemcpy(di,c.left.data(),bytes,cudaMemcpyHostToDevice),"initialize input")||!ck(cudaMemcpy(dr,c.right.data(),bytes,cudaMemcpyHostToDevice),"initialize right")){std::fclose(f);return 1;}
+  Events check_event;if(!check_event.init()){std::fclose(f);return 1;}double check_us=0;if(!check_event.begin()||!launch_case(c,di,dr,doo,a,b,p,actual_chunk)||!check_event.end(check_us)||!ck(cudaMemcpy(apiout.data(),doo,bytes,cudaMemcpyDeviceToHost),"kernel verification copy")||!equal_batch(c.reference,apiout)){std::fprintf(stderr,"device-resident correctness invalid: %s batch=%zu chunk=%zu\n",c.op.c_str(),c.batch,actual_chunk);continue;}
+  Events ev;if(!ev.init()){std::fclose(f);return 1;}std::vector<double> kernel,api,selector;
+  for(int i=0;i<warmup+iterations;i++){
+   const auto ss=std::chrono::steady_clock::now();qs_awacs_workload_t w{!std::strcmp(c.op.c_str(),"forward")?QS_AWACS_FORWARD_NTT:!std::strcmp(c.op.c_str(),"inverse")?QS_AWACS_INVERSE_NTT:QS_AWACS_POLY_MULTIPLY,c.batch,c.batch,256,dev,QS_AWACS_THROUGHPUT};qs_awacs_configuration_t cfg{};qs_awacs_decision_t d{};const int sr=qs_awacs_select_configuration(&w,c.arm.policy,&cfg,&d);const auto se=std::chrono::steady_clock::now();if(sr!=0){std::fprintf(stderr,"selector failed\n");return 1;}if(i>=warmup)selector.push_back(std::chrono::duration<double,std::micro>(se-ss).count());
+   double ku=0;if(!ev.begin()||!launch_case(c,di,dr,doo,a,b,p,actual_chunk)||!ev.end(ku)){std::fprintf(stderr,"kernel sequence failed\n");return 1;}if(i>=warmup)kernel.push_back(ku);
+   const auto as=std::chrono::steady_clock::now();qs_awacs_decision_t ad{};int ar=api_case(c,apiout,ad);const auto ae=std::chrono::steady_clock::now();if(ar!=0||!equal_batch(c.reference,apiout)){std::fprintf(stderr,"API result failed during measurement\n");return 1;}if(i>=warmup)api.push_back(std::chrono::duration<double,std::micro>(ae-as).count());
   }
-  report_batch("poly_mul","cpu_batch_end_to_end",batch,cpu_times,w,n);report_batch("poly_mul","gpu_batch_api_end_to_end",batch,api_times,w,n);report_batch("poly_mul","gpu_kernel_sequence",batch,kernel_times,w,n);
-  cudaFree(dl);cudaFree(dr);cudaFree(dout);cudaFree(dln);cudaFree(drn);
+  auto write_metric=[&](const char*metric,const std::vector<double>&v){Stats s=stats(v);for(size_t j=0;j<v.size();j++){double us=v[j];std::fprintf(f,"%s,%s,%s,%s,%u,%s,%zu,%zu,%d,\"%s\",%d.%d,%d,%d,%s,%s,%d,%d,%s,%zu,%.9f,%.9f,%.9f,1\n",id.c_str(),QS_SOURCE_REVISION,c.op.c_str(),c.arm.label.c_str(),decision.policy_version,decision.configuration_id,c.batch,actual_chunk,dev,prop.name,prop.major,prop.minor,rt,driver,compiler,QS_BUILD_TYPE,warmup,iterations,metric,j,us,1.0e6*c.batch/us,us/c.batch); }std::printf("%s %s batch=%zu chunk=%zu %s mean=%.3fus median=%.3fus sd=%.3fus min=%.3fus max=%.3fus p95=%.3fus\n",c.op.c_str(),c.arm.label.c_str(),c.batch,actual_chunk,metric,s.mean,s.median,s.sd,s.min,s.max,s.p95);};
+  write_metric("kernel_sequence",kernel);write_metric("public_api_end_to_end",api);write_metric("selector_latency",selector);
+  cudaFree(di);cudaFree(dr);cudaFree(doo);cudaFree(a);cudaFree(b);cudaFree(p);
  }
- cudaFree(dx);cudaFree(dy);cudaFree(dout);cudaFree(a);cudaFree(b);cudaFree(prod);cudaFreeHost(hx);cudaFreeHost(hy);cudaFreeHost(ho);return 0;}
+ std::fclose(f);std::printf("raw observations: %s\n",file.c_str());return 0;
+}

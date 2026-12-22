@@ -83,6 +83,16 @@ if(QS_ENABLE_CUDA)
         add_executable(qs_cuda_benchmark benchmarks/cuda_benchmark.cu)
         target_include_directories(qs_cuda_benchmark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cuda)
         target_link_libraries(qs_cuda_benchmark PRIVATE quantumshield_cuda quantumshield_cpu)
+        execute_process(COMMAND git rev-parse --short HEAD
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+            OUTPUT_VARIABLE QS_SOURCE_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        if(NOT QS_SOURCE_REVISION)
+            set(QS_SOURCE_REVISION "unknown")
+        endif()
+        target_compile_definitions(qs_cuda_benchmark PRIVATE
+            QS_SOURCE_REVISION="${QS_SOURCE_REVISION}"
+            QS_BUILD_TYPE="$<CONFIG>")
         set_target_properties(qs_cuda_benchmark PROPERTIES
             CUDA_STANDARD 14
             CUDA_STANDARD_REQUIRED YES
