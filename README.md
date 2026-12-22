@@ -2,7 +2,7 @@
 
 QuantumShield is a research prototype for studying GPU execution strategies for NIST ML-KEM (FIPS 203), formerly CRYSTALS-Kyber. Planned parameter sets are ML-KEM-512, ML-KEM-768, and ML-KEM-1024. The project is not a production cryptographic library and makes no FIPS certification or production-security claim.
 
-The CPU foundation now includes modular arithmetic, polynomial addition/subtraction and negacyclic multiplication through the FIPS 203 NTT. CUDA components are optional at configure time and are intended for development on NVIDIA-equipped systems such as Kaggle. No complete ML-KEM pipeline or optimized GPU implementation is claimed yet.
+The CPU foundation now includes modular arithmetic, polynomial addition/subtraction and negacyclic multiplication through the FIPS 203 NTT. CUDA components are optional at configure time and are intended for development on NVIDIA-equipped systems such as Kaggle. The repository includes GPU implementations for the matrix-vector benchmark, but does not claim a complete ML-KEM pipeline or production-ready cryptographic implementation.
 
 ## Local CPU build
 
@@ -15,7 +15,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-The matrix-vector benchmark sweeps 1, 16, 64, 256, 1024, and 4096 independent keys for `k=2,3,4`, with 5 warm-ups and 30 raw observations per method/configuration. It writes median/P95, CPU model, logical CPU count, compiler/build flags, Git revision, and MPI rank count to one CSV. Inputs are deterministic benchmark data, not cryptographic samples. The serial implementation is the exact-output reference for OpenMP, MPI, and CUDA measurements; the unit test also checks the serial path against schoolbook multiplication.
+The matrix-vector benchmark sweeps 1, 16, 64, 256, 1024, and 4096 independent keys for `k=2,3,4`, with 5 warm-ups and 30 raw observations per method/configuration. CSV output includes timing summaries, CPU model, logical CPU count, compiler/build flags, Git revision, and MPI rank count. The workload also has OpenACC and MPI+CUDA variants. Inputs are deterministic benchmark data, not cryptographic samples. The serial implementation is the exact-output reference for the variants; the unit test also checks the serial path against schoolbook multiplication.
 
 OpenMP and MPI are optional. CMake detects them when `QS_ENABLE_OPENMP` and `QS_ENABLE_MPI` are enabled. For an MPI run, launch the benchmark with the desired rank count, for example `mpirun -n 4 ./build/qs_matvec_benchmark --output results/matvec-mpi-r4.csv`. MPI distributes whole keys, including uneven partitions and ranks assigned zero keys. MPI CSV time metrics report the slowest rank.
 
@@ -36,6 +36,39 @@ ctest --test-dir build-cuda --output-on-failure
 ```
 
 CTest marks CUDA correctness as skipped when no CUDA device is present. A skipped test is not evidence of CUDA correctness. The benchmark performs a single correctness-checked sample and does not establish a speedup.
+
+## Matrix-vector benchmark results
+
+The repository includes CPU serial/OpenMP, CUDA, MPI, MPI+CUDA, and OpenACC
+variants of the matrix-vector benchmark. OpenACC builds separately from
+CMake. On a Kaggle GPU notebook, install the GCC 13 NVPTX offload compiler and
+run:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y gcc-13 gcc-13-offload-nvptx
+CC=gcc-13 tools/run_openacc.sh
+```
+
+To build, test, and benchmark available variants into one folder, run
+`tools/run_all.sh`. It stores build products and CSV files in `results/` by
+default. OpenACC runs when a GCC NVPTX compiler and visible NVIDIA GPU are
+available. The recorded data and results are summarized in [REPORT.md](REPORT.md).
+Those CSVs were captured at revision `da00628` on a machine with 4 logical and
+2 physical CPU cores. MPI ran on one machine. OpenACC and CUDA use different
+kernel designs, so these measurements do not establish that one model is
+generally faster. OpenACC CSV metadata has `git_dirty` set to `unknown`.
+
+`tools/generate_report.c` reads the three result CSVs and writes a Markdown
+table file and SVG figures. For example:
+
+```sh
+cc -std=c11 -O2 tools/generate_report.c -lm -o /tmp/generate-report
+mkdir -p tools/report-assets
+/tmp/generate-report final_results/matvec-all-ranks1.csv \
+  final_results/matvec-all-ranks2.csv final_results/matvec-openacc.csv \
+  tools/report-assets
+```
 
 ## Kaggle GPU setup
 
@@ -58,7 +91,7 @@ Alternatively, after making `tools/clone_to_kaggle.sh` available, run it with th
 - Serial C `t = A·s + e` benchmark workload for `k=2,3,4`, plus an independent schoolbook polynomial-product reference.
 - Optional OpenMP execution over independent keys, checked against the serial NTT output.
 - Optional MPI execution over distributed keys, checked against serial C for 1, 2, and 4 ranks.
-- Optional CUDA device-information smoke test and a basic modular-add kernel source.
+- Optional CUDA, MPI+CUDA, and OpenACC matrix-vector benchmark variants; see [REPORT.md](REPORT.md) for recorded performance data.
 - Architecture, specification, research questions, and measurement methodology in `docs/`.
 
 AWACS (Adaptive Workload-Aware Configuration Selector) is a proposed project component. Its usefulness and contribution must be evaluated against explicit baselines and related work before making novelty or performance claims. See [architecture](docs/architecture.md) and [research gap](docs/research_gap.md).
