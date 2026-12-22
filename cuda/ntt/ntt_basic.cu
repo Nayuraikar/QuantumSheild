@@ -85,6 +85,20 @@ __global__ void forward_batch_stage_kernel(int16_t *coefficients, int length,
     coefficients[lower] = static_cast<int16_t>(qs_cuda_detail::mod_add(lower_value, product));
 }
 
+__global__ void forward_multi_stage(int16_t *c,int length,unsigned int twiddle,std::size_t count,std::size_t ppb){
+ const std::size_t poly=static_cast<std::size_t>(blockIdx.x)*ppb+threadIdx.x/128U;
+ const int butterfly=static_cast<int>(threadIdx.x%128U); if(poly>=count)return;
+ const int group=butterfly/length,offset=butterfly%length,start=group*2*length;
+ const std::size_t base=poly*256U; const unsigned int ti=twiddle+static_cast<unsigned int>(group);
+ const int32_t lo=c[base+static_cast<std::size_t>(start+offset)], hi=c[base+static_cast<std::size_t>(start+offset+length)];
+ const int32_t prod=qs_cuda_detail::mod_mul(modular_power(17,bit_reverse_7(ti)),hi);
+ c[base+static_cast<std::size_t>(start+offset+length)]=static_cast<int16_t>(qs_cuda_detail::mod_sub(lo,prod));
+ c[base+static_cast<std::size_t>(start+offset)]=static_cast<int16_t>(qs_cuda_detail::mod_add(lo,prod));
+}
+__global__ void forward_multi_reduce(const int16_t*in,int16_t*out,std::size_t count,std::size_t ppb){
+ const std::size_t p=static_cast<std::size_t>(blockIdx.x)*ppb+threadIdx.x/256U;unsigned c=threadIdx.x%256U;if(p<count)out[p*256U+c]=static_cast<int16_t>(qs_cuda_detail::mod_reduce(in[p*256U+c]));
+}
+
 } // namespace
 
 cudaError_t qs_cuda_launch_ntt_forward(const int16_t *input, int16_t *output,
@@ -127,4 +141,10 @@ cudaError_t qs_cuda_launch_ntt_forward_batch(const int16_t *input, int16_t *outp
         twiddle_base += static_cast<unsigned int>(256 / (2 * length));
     }
     return cudaSuccess;
+}
+
+cudaError_t qs_cuda_launch_ntt_forward_multi(const int16_t*in,int16_t*out,std::size_t n,std::size_t ppb,cudaStream_t s){
+ if(!ppb||ppb>4||ppb*256U>1024U)return cudaErrorInvalidValue;if(!n)return cudaSuccess;
+ dim3 grid(static_cast<unsigned>((n+ppb-1)/ppb));forward_multi_reduce<<<grid,static_cast<unsigned>(ppb*256U),0,s>>>(in,out,n,ppb);cudaError_t e=cudaGetLastError();if(e)return e;
+ unsigned t=1;for(int len=128;len>=2;len/=2){forward_multi_stage<<<grid,static_cast<unsigned>(ppb*128U),0,s>>>(out,len,t,n,ppb);e=cudaGetLastError();if(e)return e;t+=static_cast<unsigned>(256/(2*len));}return cudaSuccess;
 }

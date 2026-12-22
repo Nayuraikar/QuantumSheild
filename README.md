@@ -7,12 +7,15 @@ The CPU foundation now includes modular arithmetic, polynomial addition/subtract
 ## Local CPU build
 
 Requirements: CMake 3.18 or newer and a C11 compiler (Clang or GCC). CUDA is not required.
+Single-configuration builds default to `Release` when `CMAKE_BUILD_TYPE` is not set.
 
 ```sh
 cmake -S . -B build -DQS_ENABLE_CUDA=OFF -DBUILD_TESTING=ON
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
+
+The CPU matrix-vector benchmark can be run with `./build/qs_matvec_benchmark --output matvec.csv`. It generates deterministic benchmark inputs (not cryptographic samples), checks the NTT result against a schoolbook reference before timing, and writes 5 warm-ups, 30 raw observations per method/configuration, median and P95, compiler/build flags, and the configured Git revision. When OpenMP C support is found, the benchmark also compares 1, 2, 4, and 8 threads. Set `OpenMP_ROOT` to a local OpenMP installation when the compiler does not discover it automatically. OpenMP is optional; `-DQS_ENABLE_OPENMP=OFF` builds the serial workload only.
 
 The convenience target `make test` configures CUDA detection automatically and runs the same checks. On a Mac without NVCC, CMake builds CPU modules only.
 
@@ -48,6 +51,8 @@ Alternatively, after making `tools/clone_to_kaggle.sh` available, run it with th
 
 - C11 modular arithmetic modulo 3329 and polynomial arithmetic in `Z_3329[X]/(X^256 + 1)`.
 - FIPS 203 forward/inverse NTT and quadratic base multiplication, with CPU correctness tests.
+- Serial C `t = A·s + e` benchmark workload for `k=2,3,4`, plus an independent schoolbook polynomial-product reference.
+- Optional OpenMP execution over independent keys, checked against the serial NTT output.
 - Optional CUDA device-information smoke test and a basic modular-add kernel source.
 - Architecture, specification, research questions, and measurement methodology in `docs/`.
 

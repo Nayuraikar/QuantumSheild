@@ -1,8 +1,13 @@
 cmake_minimum_required(VERSION 3.18)
 project(QuantumShield VERSION 0.1.0 LANGUAGES C)
 
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 include(CTest)
 option(QS_ENABLE_CUDA "Build CUDA components when a CUDA compiler is available" ON)
+option(QS_ENABLE_OPENMP "Build OpenMP matrix-vector workload when OpenMP is available" ON)
 set(QS_CUDA_ARCHITECTURES "" CACHE STRING
     "CUDA architectures for QuantumShield targets (empty uses the detected toolchain default)")
 
@@ -11,10 +16,21 @@ add_library(quantumshield_cpu STATIC
     src/math/qs_poly.c
     src/ntt/qs_ntt.c
 )
+target_sources(quantumshield_cpu PRIVATE src/math/qs_matvec.c)
 target_include_directories(quantumshield_cpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(quantumshield_cpu PUBLIC c_std_11)
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(quantumshield_cpu PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
+
+if(QS_ENABLE_OPENMP)
+    find_package(OpenMP COMPONENTS C)
+    if(OpenMP_C_FOUND)
+        target_link_libraries(quantumshield_cpu PUBLIC OpenMP::OpenMP_C)
+        target_compile_definitions(quantumshield_cpu PUBLIC QS_HAVE_OPENMP=1)
+    else()
+        message(WARNING "OpenMP C runtime not found; OpenMP workload is disabled")
+    endif()
 endif()
 
 if(BUILD_TESTING)
@@ -31,7 +47,46 @@ if(BUILD_TESTING)
         target_compile_options(test_poly_ntt PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     endif()
     add_test(NAME polynomial_and_ntt COMMAND test_poly_ntt)
+
+    add_executable(test_matvec tests/test_matvec.c)
+    target_link_libraries(test_matvec PRIVATE quantumshield_cpu)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(test_matvec PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+    add_test(NAME matrix_vector_ntt_vs_schoolbook COMMAND test_matvec)
 endif()
+
+add_executable(qs_matvec_benchmark benchmarks/matvec_benchmark.c)
+target_link_libraries(qs_matvec_benchmark PRIVATE quantumshield_cpu)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(qs_matvec_benchmark PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
+execute_process(COMMAND git rev-parse --short HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE QS_SOURCE_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT QS_SOURCE_REVISION)
+    set(QS_SOURCE_REVISION "unknown")
+endif()
+execute_process(COMMAND git status --porcelain
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE QS_SOURCE_DIRTY OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(QS_SOURCE_DIRTY)
+    set(QS_SOURCE_DIRTY "true")
+else()
+    set(QS_SOURCE_DIRTY "false")
+endif()
+string(TOUPPER "${CMAKE_BUILD_TYPE}" QS_BUILD_TYPE_UPPER)
+set(QS_EFFECTIVE_C_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${QS_BUILD_TYPE_UPPER}}")
+if(OpenMP_C_FOUND)
+    string(APPEND QS_EFFECTIVE_C_FLAGS " ${OpenMP_C_FLAGS}")
+endif()
+string(APPEND QS_EFFECTIVE_C_FLAGS " -Wall -Wextra -Wpedantic -Wconversion -Wshadow")
+target_compile_definitions(qs_matvec_benchmark PRIVATE
+    QS_SOURCE_REVISION="${QS_SOURCE_REVISION}"
+    QS_SOURCE_DIRTY="${QS_SOURCE_DIRTY}"
+    QS_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+    QS_COMPILER="${CMAKE_C_COMPILER_ID}-${CMAKE_C_COMPILER_VERSION}"
+    QS_BUILD_FLAGS="${QS_EFFECTIVE_C_FLAGS}")
 
 if(QS_ENABLE_CUDA)
     include(CheckLanguage)

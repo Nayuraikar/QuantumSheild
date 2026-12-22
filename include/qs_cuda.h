@@ -22,6 +22,7 @@ typedef enum { QS_AWACS_FORWARD_NTT=0, QS_AWACS_INVERSE_NTT=1,
 typedef enum { QS_AWACS_FIXED=0, QS_AWACS_RULE_BASED=1 } qs_awacs_policy_t;
 typedef enum { QS_AWACS_LATENCY=0, QS_AWACS_THROUGHPUT=1 } qs_awacs_objective_t;
 typedef enum { QS_AWACS_SINGLE=0, QS_AWACS_BATCH=1 } qs_awacs_variant_t;
+typedef enum { QS_STRATEGY_FULL_BATCH=0, QS_STRATEGY_MULTI_POLY_BLOCK=1, QS_STRATEGY_CHUNKED=2 } qs_awacs_strategy_t;
 typedef enum { QS_AWACS_LAUNCH_FIXED_128_256=0 } qs_awacs_launch_id_t;
 typedef struct {
     qs_awacs_operation_t operation;
@@ -31,6 +32,7 @@ typedef struct {
 } qs_awacs_workload_t;
 typedef struct {
     qs_awacs_variant_t variant;
+    qs_awacs_strategy_t strategy;
     size_t batch_chunk_size, polynomials_per_block;
     qs_awacs_launch_id_t launch_id;
     int supported, validated;
@@ -44,6 +46,9 @@ typedef struct {
     int status;
     qs_awacs_operation_t operation;
     size_t polynomial_count, batch_count, chunk_size;
+    qs_awacs_strategy_t strategy;
+    int calibrated;
+    char reason[96];
     int device_id;
     char configuration_id[40];
 } qs_awacs_decision_t;
