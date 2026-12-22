@@ -2,6 +2,7 @@
 #define QS_CUDA_H
 
 #include "qs_poly.h"
+#include "qs_matvec.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -53,6 +54,12 @@ typedef struct {
     char configuration_id[40];
 } qs_awacs_decision_t;
 
+typedef struct {
+    double host_to_device_ms;
+    double device_compute_ms;
+    double device_to_host_ms;
+} qs_cuda_matvec_timing_t;
+
 /* Select/validate a supported host execution configuration. Returns 0 on success. */
 int qs_awacs_select_configuration(const qs_awacs_workload_t *workload,
                                   qs_awacs_policy_t policy,
@@ -96,6 +103,11 @@ int qs_cuda_poly_mul(const qs_poly_t *left, const qs_poly_t *right,
 /* Multiply corresponding entries in contiguous input/output arrays. */
 int qs_cuda_poly_mul_batch(const qs_poly_t *left, const qs_poly_t *right,
                            qs_poly_t *output, size_t batch_count);
+/* Benchmark-only matrix-vector workload. Performs one packed upload and one
+ * result download; intermediate data stays on the device. */
+int qs_cuda_matvec_ntt(const qs_matvec_key_t *keys, size_t key_count,
+                       qs_matvec_result_t *results,
+                       qs_cuda_matvec_timing_t *timing);
 
 #ifdef __cplusplus
 }

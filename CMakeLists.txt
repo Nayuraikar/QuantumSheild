@@ -106,6 +106,7 @@ if(QS_ENABLE_CUDA)
             cuda/runtime/gpu_memory.cu
             cuda/runtime/dispatch.cu
             cuda/runtime/awacs.cu
+            cuda/runtime/matvec.cu
         )
         target_include_directories(quantumshield_cuda
             PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -116,6 +117,8 @@ if(QS_ENABLE_CUDA)
             CUDA_STANDARD 14
             CUDA_STANDARD_REQUIRED YES
         )
+        target_link_libraries(qs_matvec_benchmark PRIVATE quantumshield_cuda)
+        target_compile_definitions(qs_matvec_benchmark PRIVATE QS_HAVE_CUDA=1)
 
         add_executable(qs_cuda_device_info cuda/runtime/device_info.cu)
         set_target_properties(qs_cuda_device_info PROPERTIES

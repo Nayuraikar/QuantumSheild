@@ -15,7 +15,7 @@ extern "C" int qs_awacs_validate_configuration(const qs_awacs_workload_t *w,
        (c->variant!=QS_AWACS_SINGLE&&c->variant!=QS_AWACS_BATCH)||
        ((w->batch_count==1)!=(c->variant==QS_AWACS_SINGLE)))return -1;
     if(c->variant==QS_AWACS_SINGLE&&c->batch_chunk_size!=1)return -1;
-    char expected[40]; std::snprintf(expected,sizeof(expected),"%s-fixed128x256-c%zu",
+    char expected[64]; std::snprintf(expected,sizeof(expected),"%s-fixed128x256-c%zu",
         c->variant==QS_AWACS_SINGLE?"single":"batch",c->batch_chunk_size);
     if(std::strcmp(c->configuration_id,expected)!=0)return -1;
     cudaDeviceProp p{}; if(cudaGetDeviceProperties(&p,w->device_id)!=cudaSuccess ||
@@ -46,9 +46,10 @@ extern "C" int qs_awacs_select_configuration(const qs_awacs_workload_t *w,
         c->batch_chunk_size=16;
     if(c->batch_chunk_size>static_cast<size_t>(p.maxGridSize[0]))return -1;
     c->supported=1; c->validated=1;
-    std::snprintf(c->configuration_id,sizeof(c->configuration_id),"%s-%s-c%zu",
+    std::snprintf(c->configuration_id,sizeof(c->configuration_id),"%s-%s-c%u",
         c->variant==QS_AWACS_SINGLE?"single":"batch",
-        c->launch_id==QS_AWACS_LAUNCH_FIXED_128_256?"fixed128x256":"unknown",c->batch_chunk_size);
+        c->launch_id==QS_AWACS_LAUNCH_FIXED_128_256?"fixed128x256":"unknown",
+        static_cast<unsigned>(c->batch_chunk_size));
     if(qs_awacs_validate_configuration(w,c)!=0)return -1;
     d->status=0; d->chunk_size=c->batch_chunk_size;
     std::snprintf(d->configuration_id,sizeof(d->configuration_id),"%s",c->configuration_id); return 0;

@@ -1,5 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "qs_matvec.h"
+#ifdef QS_HAVE_CUDA
+#include "qs_cuda.h"
+#endif
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -57,7 +60,8 @@ static int equal_results(const qs_matvec_result_t *a,
     return 1;
 }
 
-static int write_observations(FILE *file, const char *method, int k, int threads,
+static int write_observations(FILE *file, const char *method, const char *metric,
+                              int k, int threads,
                               const double samples[REPEATS])
 {
     double sorted[REPEATS];
@@ -65,11 +69,11 @@ static int write_observations(FILE *file, const char *method, int k, int threads
     qsort(sorted, REPEATS, sizeof(sorted[0]), compare_double);
     const double median = (sorted[14] + sorted[15]) * 0.5;
     const double p95 = percentile95(samples);
-    printf("%s k=%d threads=%d median=%.3f ms p95=%.3f ms\n",
-           method, k, threads, median * 1000.0, p95 * 1000.0);
+    printf("%s %s k=%d threads=%d median=%.3f ms p95=%.3f ms\n",
+           method, metric, k, threads, median * 1000.0, p95 * 1000.0);
     for (int repeat = 0; repeat < REPEATS; ++repeat) {
-        if (fprintf(file, "%s,%d,%d,%d,%.9f,%.9f,%.9f,\"%s\",%s,\"%s\",\"%s\",\"%s\"\n",
-                    method, k, KEY_COUNT, threads, samples[repeat], median, p95,
+        if (fprintf(file, "%s,%s,%d,%d,%d,%.9f,%.9f,%.9f,\"%s\",%s,\"%s\",\"%s\",\"%s\"\n",
+                    method, metric, k, KEY_COUNT, threads, samples[repeat], median, p95,
                     QS_SOURCE_REVISION, QS_SOURCE_DIRTY, QS_BUILD_TYPE, QS_COMPILER,
                     QS_BUILD_FLAGS) < 0) return -1;
     }
@@ -86,7 +90,7 @@ int main(int argc, char **argv)
     }
     FILE *file = fopen(csv_path, "w");
     if (file == NULL) { perror(csv_path); return EXIT_FAILURE; }
-    fprintf(file, "method,k,key_count,threads,seconds,median_seconds,p95_seconds,git_commit,git_dirty,build_type,compiler,compiler_flags\n");
+    fprintf(file, "method,metric,k,key_count,threads,seconds,median_seconds,p95_seconds,git_commit,git_dirty,build_type,compiler,compiler_flags\n");
     printf("compiler=%s (%s) build_type=%s flags=%s git_commit=%s git_dirty=%s warmups=%d repeats=%d keys=%d\n",
            __VERSION__, QS_COMPILER, QS_BUILD_TYPE, QS_BUILD_FLAGS, QS_SOURCE_REVISION,
            QS_SOURCE_DIRTY,
@@ -96,6 +100,9 @@ int main(int argc, char **argv)
     qs_matvec_result_t serial[KEY_COUNT], reference[KEY_COUNT];
 #ifdef QS_HAVE_OPENMP
     qs_matvec_result_t parallel[KEY_COUNT];
+#endif
+#ifdef QS_HAVE_CUDA
+    qs_matvec_result_t gpu[KEY_COUNT];
 #endif
     for (int k = 2; k <= 4; ++k) {
         if (qs_matvec_generate(keys, KEY_COUNT, k, UINT64_C(0x514d4154564543)) != 0 ||
@@ -118,7 +125,7 @@ int main(int argc, char **argv)
                 fclose(file); return EXIT_FAILURE;
             }
         }
-        if (write_observations(file, "serial_ntt", k, 1, serial_samples) != 0) {
+        if (write_observations(file, "serial_ntt", "end_to_end", k, 1, serial_samples) != 0) {
             fclose(file); return EXIT_FAILURE;
         }
 #ifdef QS_HAVE_OPENMP
@@ -141,9 +148,45 @@ int main(int argc, char **argv)
                     fclose(file); return EXIT_FAILURE;
                 }
             }
-            if (write_observations(file, "openmp_ntt", k, threads, samples) != 0) {
+            if (write_observations(file, "openmp_ntt", "end_to_end", k, threads, samples) != 0) {
                 fclose(file); return EXIT_FAILURE;
             }
+        }
+#endif
+#ifdef QS_HAVE_CUDA
+        if (qs_cuda_matvec_ntt(keys, KEY_COUNT, gpu, NULL) != 0 ||
+            !equal_results(serial, gpu, k)) {
+            fprintf(stderr, "pre-timing CUDA correctness failed at k=%d\n", k);
+            fclose(file); return EXIT_FAILURE;
+        }
+        double end_to_end[REPEATS], compute[REPEATS], h2d[REPEATS], d2h[REPEATS], transfer[REPEATS];
+        for (int i = 0; i < WARMUPS + REPEATS; ++i) {
+            qs_cuda_matvec_timing_t timing;
+            const double start = now_seconds();
+            if (qs_cuda_matvec_ntt(keys, KEY_COUNT, gpu, &timing) != 0) {
+                fprintf(stderr, "CUDA matrix-vector run failed at k=%d\n", k);
+                fclose(file); return EXIT_FAILURE;
+            }
+            const double elapsed = now_seconds() - start;
+            if (i >= WARMUPS) {
+                const int sample = i - WARMUPS;
+                end_to_end[sample] = elapsed;
+                compute[sample] = timing.device_compute_ms / 1000.0;
+                h2d[sample] = timing.host_to_device_ms / 1000.0;
+                d2h[sample] = timing.device_to_host_ms / 1000.0;
+                transfer[sample] = (timing.host_to_device_ms + timing.device_to_host_ms) / 1000.0;
+            }
+            if (i >= WARMUPS && !equal_results(serial, gpu, k)) {
+                fprintf(stderr, "post-timing CUDA correctness failed at k=%d\n", k);
+                fclose(file); return EXIT_FAILURE;
+            }
+        }
+        if (write_observations(file, "cuda_ntt", "compute", k, 1, compute) != 0 ||
+            write_observations(file, "cuda_ntt", "h2d", k, 1, h2d) != 0 ||
+            write_observations(file, "cuda_ntt", "d2h", k, 1, d2h) != 0 ||
+            write_observations(file, "cuda_ntt", "transfer", k, 1, transfer) != 0 ||
+            write_observations(file, "cuda_ntt", "end_to_end", k, 1, end_to_end) != 0) {
+            fclose(file); return EXIT_FAILURE;
         }
 #endif
     }

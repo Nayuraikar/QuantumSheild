@@ -1,6 +1,7 @@
 #include "qs_cuda.h"
 #include "qs_math.h"
 #include "qs_ntt.h"
+#include "kernels/qs_cuda_kernels.cuh"
 
 #include <cuda_runtime.h>
 
@@ -350,6 +351,63 @@ int run_cuda_tests()
                                    gpu_forward[0], test_seed, inputs[0]);
             failures += check_poly("batch-one-inverse", single_inverse,
                                    gpu_inverse[0], test_seed, inputs[0]);
+        }
+    }
+
+    // Exercise the multi-polynomial forward launcher directly; it was previously
+    // declared but had no test caller.
+    {
+        constexpr std::size_t multi_count = 17U;
+        constexpr std::size_t polynomials_per_block = 4U;
+        std::vector<qs_poly_t> input(multi_count), actual(multi_count), expected(multi_count);
+        for (std::size_t p = 0; p < multi_count; ++p) {
+            uint32_t state = test_seed ^ static_cast<uint32_t>(p * 0x9E3779B9U);
+            for (int c = 0; c < 256; ++c)
+                input[p].coefficients[c] = static_cast<int16_t>(
+                    static_cast<int32_t>(next_random(state) % 65536U) - 32768);
+            if (qs_ntt_forward(&input[p], &expected[p]) != 0) return 1;
+        }
+        int16_t *device_input = nullptr, *device_output = nullptr;
+        const std::size_t bytes = multi_count * sizeof(qs_poly_t);
+        if (cudaMalloc(reinterpret_cast<void **>(&device_input), bytes) != cudaSuccess ||
+            cudaMalloc(reinterpret_cast<void **>(&device_output), bytes) != cudaSuccess ||
+            cudaMemcpy(device_input, input.data(), bytes, cudaMemcpyHostToDevice) != cudaSuccess ||
+            qs_cuda_launch_ntt_forward_multi(device_input, device_output, multi_count,
+                                             polynomials_per_block, nullptr) != cudaSuccess ||
+            cudaMemcpy(actual.data(), device_output, bytes, cudaMemcpyDeviceToHost) != cudaSuccess) {
+            std::fprintf(stderr, "Multi-polynomial forward NTT test launch/copy failed.\n");
+            if (device_input != nullptr) (void)cudaFree(device_input);
+            if (device_output != nullptr) (void)cudaFree(device_output);
+            return 1;
+        }
+        for (std::size_t p = 0; p < multi_count; ++p)
+            failures += check_poly("multi-polynomial-forward-ntt", expected[p], actual[p],
+                                  test_seed ^ static_cast<uint32_t>(p), input[p]);
+        (void)cudaFree(device_input);
+        (void)cudaFree(device_output);
+    }
+
+    // Exact t=A*s+e equality against the serial C implementation, for all
+    // requested parameter sizes and key batch counts.
+    constexpr std::size_t matvec_key_counts[] = {1U, 16U, 17U, 256U, 1024U};
+    for (int k = 2; k <= 4; ++k) {
+        for (std::size_t key_count : matvec_key_counts) {
+            std::vector<qs_matvec_key_t> keys(key_count);
+            std::vector<qs_matvec_result_t> cpu(key_count), gpu(key_count);
+            const uint64_t seed = UINT64_C(0x715A4D4154564543) ^
+                static_cast<uint64_t>(key_count) ^ static_cast<uint64_t>(k);
+            if (qs_matvec_generate(keys.data(), key_count, k, seed) != 0 ||
+                qs_matvec_ntt(keys.data(), key_count, cpu.data()) != 0 ||
+                qs_cuda_matvec_ntt(keys.data(), key_count, gpu.data(), nullptr) != 0) {
+                std::fprintf(stderr, "CUDA matrix-vector execution failed: k=%d keys=%zu\n",
+                             k, key_count);
+                return 1;
+            }
+            for (std::size_t key = 0; key < key_count; ++key)
+                for (int row = 0; row < k; ++row)
+                    failures += check_poly("matrix-vector-t=A*s+e", cpu[key].value[row],
+                        gpu[key].value[row], static_cast<uint32_t>(seed ^ key),
+                        keys[key].secret[row]);
         }
     }
     return failures == 0 ? 0 : 1;
