@@ -61,6 +61,25 @@ int check_poly(const char *operation, const qs_poly_t &expected,
     return 0;
 }
 
+bool same_batch(const qs_poly_t *expected, const qs_poly_t *actual,
+                std::size_t batch_count, const char *operation)
+{
+    for (std::size_t polynomial = 0; polynomial < batch_count; ++polynomial) {
+        for (int coefficient = 0; coefficient < 256; ++coefficient) {
+            if (expected[polynomial].coefficients[coefficient] !=
+                actual[polynomial].coefficients[coefficient]) {
+                std::fprintf(stderr,
+                    "CUDA mismatch: operation=%s polynomial=%zu coefficient=%d expected=%d actual=%d\n",
+                    operation, polynomial, coefficient,
+                    expected[polynomial].coefficients[coefficient],
+                    actual[polynomial].coefficients[coefficient]);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 int run_cuda_tests()
 {
     int failures = 0;

@@ -318,6 +318,22 @@ extern "C" int qs_cuda_poly_mul_batch(const qs_poly_t *left, const qs_poly_t *ri
 }
 
 namespace {
+bool format_awacs_decision_id(char *destination, size_t destination_size,
+                              qs_awacs_variant_t variant, size_t chunk_size)
+{
+    const char *prefix = variant == QS_AWACS_SINGLE
+        ? "single-fixed128x256-c" : "batch-fixed128x256-c";
+    char chunk_text[sizeof(size_t) * 3 + 1];
+    const int chunk_length = std::snprintf(chunk_text, sizeof(chunk_text), "%zu", chunk_size);
+    if (chunk_length < 0 || static_cast<size_t>(chunk_length) >= sizeof(chunk_text)) return false;
+    const size_t prefix_length = std::strlen(prefix);
+    const size_t suffix_length = static_cast<size_t>(chunk_length);
+    if (prefix_length >= destination_size || suffix_length >= destination_size - prefix_length) return false;
+    std::memcpy(destination, prefix, prefix_length);
+    std::memcpy(destination + prefix_length, chunk_text, suffix_length + 1);
+    return true;
+}
+
 int awacs_execute_transform(const qs_poly_t *input, qs_poly_t *output, size_t count,
                             bool inverse, qs_awacs_policy_t policy,
                             qs_awacs_objective_t objective, size_t explicit_chunk,
@@ -329,7 +345,7 @@ int awacs_execute_transform(const qs_poly_t *input, qs_poly_t *output, size_t co
         count,count,256,device,objective}; qs_awacs_configuration_t c{}; qs_awacs_decision_t d{};
     if(qs_awacs_select_configuration(&w,policy,&c,&d)!=0) return -1;
     if(explicit_chunk){ if(explicit_chunk>count) return -1; c.batch_chunk_size=explicit_chunk; d.chunk_size=explicit_chunk;
-        std::snprintf(d.configuration_id,sizeof(d.configuration_id),"%s-c%zu",c.variant==QS_AWACS_SINGLE?"single-fixed128x256":"batch-fixed128x256",explicit_chunk); }
+        if (!format_awacs_decision_id(d.configuration_id, sizeof(d.configuration_id), c.variant, explicit_chunk)) return -1; }
     if(qs_awacs_validate_configuration(&w,&c)!=0) return -1;
     if(decision)*decision=d;
     if(count==1) return inverse?run_transform(input,output,true):run_transform(input,output,false);
@@ -355,7 +371,7 @@ int awacs_execute_product(const qs_poly_t *left,const qs_poly_t *right,qs_poly_t
     qs_awacs_configuration_t c{}; qs_awacs_decision_t d{};
     if(qs_awacs_select_configuration(&w,policy,&c,&d)!=0) return -1;
     if(explicit_chunk){if(explicit_chunk>count)return -1;c.batch_chunk_size=explicit_chunk;d.chunk_size=explicit_chunk;
-        std::snprintf(d.configuration_id,sizeof(d.configuration_id),"%s-c%zu",c.variant==QS_AWACS_SINGLE?"single-fixed128x256":"batch-fixed128x256",explicit_chunk);}
+        if (!format_awacs_decision_id(d.configuration_id, sizeof(d.configuration_id), c.variant, explicit_chunk)) return -1;}
     if(qs_awacs_validate_configuration(&w,&c)!=0)return -1;
     if(decision)*decision=d;
     if(count==1)return run_ntt_binary(left,right,output,true);
