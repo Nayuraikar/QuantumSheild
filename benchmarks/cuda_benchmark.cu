@@ -1,156 +1,31 @@
 #include "qs_cuda.h"
 #include "qs_ntt.h"
 #include "kernels/qs_cuda_kernels.cuh"
-
 #include <cuda_runtime.h>
-
+#include <algorithm>
 #include <chrono>
-#include <cstdint>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <vector>
 
 namespace {
-
-bool check(cudaError_t status, const char *operation)
-{
-    if (status == cudaSuccess) return true;
-    std::fprintf(stderr, "%s: %s\n", operation, cudaGetErrorString(status));
-    return false;
+bool ck(cudaError_t e,const char*w){if(e==cudaSuccess)return true;std::fprintf(stderr,"%s: %s\n",w,cudaGetErrorString(e));return false;}
+struct E{cudaEvent_t s=nullptr,t=nullptr;bool init(){return ck(cudaEventCreate(&s),"event")&&ck(cudaEventCreate(&t),"event");}~E(){if(s)cudaEventDestroy(s);if(t)cudaEventDestroy(t);}bool start(){return ck(cudaEventRecord(s),"record start");}bool stop(double&u){float m;return ck(cudaEventRecord(t),"record stop")&&ck(cudaEventSynchronize(t),"sync event")&&ck(cudaEventElapsedTime(&m,s,t),"elapsed")&&(u=m*1000.,true);}};
+struct S{double mean,med,sd,mn,mx,p95;};
+S summarize(std::vector<double>v){std::sort(v.begin(),v.end());double a=0;for(double x:v)a+=x;double m=a/v.size(),q=0;for(double x:v)q+=(x-m)*(x-m);return{m,(v[(v.size()-1)/2]+v[v.size()/2])/2,std::sqrt(q/v.size()),v.front(),v.back(),v[static_cast<size_t>(std::ceil(.95*v.size()))-1]};}
+void report(const char*op,const char*metric,const std::vector<double>&v,int w,int n){S s=summarize(v);std::printf("{\"op\":\"%s\",\"metric\":\"%s\",\"warmup\":%d,\"iterations\":%d,\"unit\":\"us\",\"mean\":%.3f,\"median\":%.3f,\"stddev\":%.3f,\"min\":%.3f,\"max\":%.3f,\"p95\":%.3f}\n",op,metric,w,n,s.mean,s.med,s.sd,s.mn,s.mx,s.p95);}
+bool same(const qs_poly_t&a,const qs_poly_t&b,const char*n){for(int i=0;i<256;i++)if(a.coefficients[i]!=b.coefficients[i]){std::fprintf(stderr,"%s mismatch at %d\n",n,i);return false;}return true;}
 }
-
-struct DeviceBuffer {
-    int16_t *pointer = nullptr;
-    ~DeviceBuffer() { if (pointer != nullptr) cudaFree(pointer); }
-    bool allocate(std::size_t bytes, const char *name)
-    {
-        return check(cudaMalloc(reinterpret_cast<void **>(&pointer), bytes), name);
-    }
-};
-
-struct EventPair {
-    cudaEvent_t start{};
-    cudaEvent_t stop{};
-    bool create()
-    {
-        return check(cudaEventCreate(&start), "cudaEventCreate start") &&
-               check(cudaEventCreate(&stop), "cudaEventCreate stop");
-    }
-    ~EventPair()
-    {
-        if (start != nullptr) cudaEventDestroy(start);
-        if (stop != nullptr) cudaEventDestroy(stop);
-    }
-    bool begin() { return check(cudaEventRecord(start), "cudaEventRecord start"); }
-    bool end(float &microseconds)
-    {
-        if (!check(cudaEventRecord(stop), "cudaEventRecord stop") ||
-            !check(cudaEventSynchronize(stop), "cudaEventSynchronize")) return false;
-        float milliseconds = 0.0F;
-        if (!check(cudaEventElapsedTime(&milliseconds, start, stop), "cudaEventElapsedTime")) return false;
-        microseconds = milliseconds * 1000.0F;
-        return true;
-    }
-};
-
-bool equal(const qs_poly_t &left, const qs_poly_t &right, const char *operation)
-{
-    for (int index = 0; index < 256; ++index) {
-        if (left.coefficients[index] != right.coefficients[index]) {
-            std::fprintf(stderr, "%s mismatch at coefficient %d: %d != %d\n",
-                         operation, index, left.coefficients[index], right.coefficients[index]);
-            return false;
-        }
-    }
-    return true;
-}
-
-} // namespace
-
-int main()
-{
-    int count = 0;
-    if (qs_cuda_device_count(&count) != 0 || count == 0) {
-        std::fprintf(stderr, "A CUDA device is required for this benchmark.\n");
-        return 2;
-    }
-
-    qs_poly_t left{};
-    qs_poly_t right{};
-    for (int index = 0; index < 256; ++index) {
-        left.coefficients[index] = static_cast<int16_t>((index * 19 + 7) % 3329);
-        right.coefficients[index] = static_cast<int16_t>((index * 31 + 3) % 3329);
-    }
-    qs_poly_t cpu_ntt_output{};
-    qs_poly_t cpu_poly_output{};
-    auto cpu_start = std::chrono::steady_clock::now();
-    if (qs_ntt_forward(&left, &cpu_ntt_output) != 0) return 1;
-    auto cpu_stop = std::chrono::steady_clock::now();
-    const double cpu_ntt_us = std::chrono::duration<double, std::micro>(cpu_stop - cpu_start).count();
-    cpu_start = std::chrono::steady_clock::now();
-    if (qs_poly_mul(&left, &right, &cpu_poly_output) != 0) return 1;
-    cpu_stop = std::chrono::steady_clock::now();
-    const double cpu_poly_us = std::chrono::duration<double, std::micro>(cpu_stop - cpu_start).count();
-
-    DeviceBuffer device_left;
-    DeviceBuffer device_right;
-    DeviceBuffer device_output;
-    DeviceBuffer left_ntt;
-    DeviceBuffer right_ntt;
-    DeviceBuffer product_ntt;
-    const std::size_t bytes = sizeof(qs_poly_t);
-    if (!device_left.allocate(bytes, "cudaMalloc left") ||
-        !device_right.allocate(bytes, "cudaMalloc right") ||
-        !device_output.allocate(bytes, "cudaMalloc output") ||
-        !left_ntt.allocate(bytes, "cudaMalloc left NTT") ||
-        !right_ntt.allocate(bytes, "cudaMalloc right NTT") ||
-        !product_ntt.allocate(bytes, "cudaMalloc product NTT")) return 1;
-    EventPair events;
-    if (!events.create()) return 1;
-
-    float ntt_h2d_us = 0.0F;
-    float ntt_kernel_us = 0.0F;
-    float ntt_d2h_us = 0.0F;
-    qs_poly_t gpu_ntt_output{};
-    auto end_to_end_start = std::chrono::steady_clock::now();
-    if (!events.begin() ||
-        !check(cudaMemcpyAsync(device_left.pointer, &left, bytes, cudaMemcpyHostToDevice), "NTT H2D") ||
-        !events.end(ntt_h2d_us)) return 1;
-    if (!events.begin() ||
-        !check(qs_cuda_launch_ntt_forward(device_left.pointer, device_output.pointer, nullptr),
-               "NTT kernel launch") || !events.end(ntt_kernel_us)) return 1;
-    if (!events.begin() ||
-        !check(cudaMemcpyAsync(&gpu_ntt_output, device_output.pointer, bytes,
-                               cudaMemcpyDeviceToHost), "NTT D2H") ||
-        !events.end(ntt_d2h_us)) return 1;
-    const double ntt_e2e_us = std::chrono::duration<double, std::micro>(
-        std::chrono::steady_clock::now() - end_to_end_start).count();
-    if (!equal(cpu_ntt_output, gpu_ntt_output, "forward NTT")) return 1;
-
-    float poly_h2d_us = 0.0F;
-    float poly_kernel_us = 0.0F;
-    float poly_d2h_us = 0.0F;
-    qs_poly_t gpu_poly_output{};
-    end_to_end_start = std::chrono::steady_clock::now();
-    if (!events.begin() ||
-        !check(cudaMemcpyAsync(device_left.pointer, &left, bytes, cudaMemcpyHostToDevice), "poly H2D left") ||
-        !check(cudaMemcpyAsync(device_right.pointer, &right, bytes, cudaMemcpyHostToDevice), "poly H2D right") ||
-        !events.end(poly_h2d_us)) return 1;
-    if (!events.begin() ||
-        !check(qs_cuda_launch_poly_mul(device_left.pointer, device_right.pointer,
-            device_output.pointer, left_ntt.pointer, right_ntt.pointer,
-            product_ntt.pointer, nullptr), "polynomial kernel sequence") ||
-        !events.end(poly_kernel_us)) return 1;
-    if (!events.begin() ||
-        !check(cudaMemcpyAsync(&gpu_poly_output, device_output.pointer, bytes,
-                               cudaMemcpyDeviceToHost), "polynomial D2H") ||
-        !events.end(poly_d2h_us)) return 1;
-    const double poly_e2e_us = std::chrono::duration<double, std::micro>(
-        std::chrono::steady_clock::now() - end_to_end_start).count();
-    if (!equal(cpu_poly_output, gpu_poly_output, "polynomial multiplication")) return 1;
-
-    std::printf("CPU NTT: %.3f us\nGPU NTT: H2D %.3f us, kernels %.3f us, D2H %.3f us, end-to-end %.3f us\n",
-                cpu_ntt_us, ntt_h2d_us, ntt_kernel_us, ntt_d2h_us, ntt_e2e_us);
-    std::printf("CPU polynomial multiply: %.3f us\nGPU polynomial multiply: H2D %.3f us, kernels %.3f us, D2H %.3f us, end-to-end %.3f us\n",
-                cpu_poly_us, poly_h2d_us, poly_kernel_us, poly_d2h_us, poly_e2e_us);
-    std::puts("Single measured sample; collect repeated Kaggle runs and report the environment before drawing performance conclusions.");
-    return 0;
-}
+int main(int argc,char**argv){int w=20,n=100;if(argc>1)w=std::atoi(argv[1]);if(argc>2)n=std::atoi(argv[2]);if(w<0||n<100){std::fprintf(stderr,"usage: qs_cuda_benchmark [warmup>=0] [iterations>=100]\n");return 2;}
+ int count=0,dev=0;if(qs_cuda_device_count(&count)||!count){std::fprintf(stderr,"CUDA device required\n");return 2;}cudaDeviceProp prop{};int runtime=0,driver=0;if(!ck(cudaGetDevice(&dev),"device")||!ck(cudaGetDeviceProperties(&prop,dev),"properties")||!ck(cudaRuntimeGetVersion(&runtime),"runtime version")||!ck(cudaDriverGetVersion(&driver),"driver version"))return 1;
+ qs_poly_t x{},y{},refn{},refp{};for(int i=0;i<256;i++){x.coefficients[i]=(i*19+7)%3329;y.coefficients[i]=(i*31+3)%3329;}if(qs_ntt_forward(&x,&refn)||qs_poly_mul(&x,&y,&refp))return 1;
+ qs_poly_t *hx=nullptr,*hy=nullptr,*ho=nullptr;if(!ck(cudaHostAlloc(&hx,sizeof(*hx),0),"pinned host")||!ck(cudaHostAlloc(&hy,sizeof(*hy),0),"pinned host")||!ck(cudaHostAlloc(&ho,sizeof(*ho),0),"pinned host"))return 1;*hx=x;*hy=y;
+ int16_t *dx=nullptr,*dy=nullptr,*dout=nullptr,*a=nullptr,*b=nullptr,*prod=nullptr;size_t z=sizeof(qs_poly_t);if(!ck(cudaMalloc(&dx,z),"malloc")||!ck(cudaMalloc(&dy,z),"malloc")||!ck(cudaMalloc(&dout,z),"malloc")||!ck(cudaMalloc(&a,z),"malloc")||!ck(cudaMalloc(&b,z),"malloc")||!ck(cudaMalloc(&prod,z),"malloc"))return 1;
+ E e;if(!e.init())return 1;std::vector<double> cn,cp,hn,kn,dn,en,hp,kp,dp,ep;qs_poly_t got{};
+ auto cpu=[&](bool poly,std::vector<double>&v){for(int i=0;i<w+n;i++){qs_poly_t o{};auto s=std::chrono::steady_clock::now();int r=poly?qs_poly_mul(&x,&y,&o):qs_ntt_forward(&x,&o);auto t=std::chrono::steady_clock::now();if(r)return false;if(i>=w)v.push_back(std::chrono::duration<double,std::micro>(t-s).count());}return true;};
+ auto gpu=[&](bool poly,std::vector<double>&h,std::vector<double>&k,std::vector<double>&d,std::vector<double>&ee){for(int i=0;i<w+n;i++){double hu=0,ku=0,du=0;auto wall=std::chrono::steady_clock::now();if(!e.start()||!ck(cudaMemcpyAsync(dx,hx,z,cudaMemcpyHostToDevice),"H2D x")||(poly&&!ck(cudaMemcpyAsync(dy,hy,z,cudaMemcpyHostToDevice),"H2D y"))||!e.stop(hu))return false;if(!e.start())return false;cudaError_t r=poly?qs_cuda_launch_poly_mul(dx,dy,dout,a,b,prod,nullptr):qs_cuda_launch_ntt_forward(dx,dout,nullptr);if(!ck(r,"kernel sequence")||!e.stop(ku))return false;if(!e.start()||!ck(cudaMemcpyAsync(ho,dout,z,cudaMemcpyDeviceToHost),"D2H")||!e.stop(du))return false;auto end=std::chrono::steady_clock::now();if(i==w){got=*ho;if(!same(poly?refp:refn,got,poly?"poly mul":"NTT"))return false;}if(i>=w){h.push_back(hu);k.push_back(ku);d.push_back(du);ee.push_back(std::chrono::duration<double,std::micro>(end-wall).count());}}return true;};
+ if(!cpu(false,cn)||!cpu(true,cp)||!gpu(false,hn,kn,dn,en)||!gpu(true,hp,kp,dp,ep))return 1;
+ std::printf("# gpu=%s cc=%d.%d cuda_runtime=%d cuda_driver=%d launch=one block, 128 threads; poly kernel metric is full NTT/base-mul/INTT sequence\n",prop.name,prop.major,prop.minor,runtime,driver);
+ report("ntt_forward","cpu",cn,w,n);report("ntt_forward","gpu_h2d",hn,w,n);report("ntt_forward","gpu_kernel_sequence",kn,w,n);report("ntt_forward","gpu_d2h",dn,w,n);report("ntt_forward","gpu_end_to_end",en,w,n);report("poly_mul","cpu",cp,w,n);report("poly_mul","gpu_h2d",hp,w,n);report("poly_mul","gpu_kernel_sequence",kp,w,n);report("poly_mul","gpu_d2h",dp,w,n);report("poly_mul","gpu_end_to_end",ep,w,n);
+ cudaFree(dx);cudaFree(dy);cudaFree(dout);cudaFree(a);cudaFree(b);cudaFree(prod);cudaFreeHost(hx);cudaFreeHost(hy);cudaFreeHost(ho);return 0;}
