@@ -123,6 +123,7 @@ int qs_matvec_openacc(const qs_matvec_key_t *keys, size_t n, qs_matvec_result_t 
                       double *compute_ms, double *transfer_ms, double *total_ms)
 {
     if ((!keys || !out) && n != 0U) return -1;
+    const double total_start = seconds();
     int32_t twiddles[128], gammas[128];
     for (unsigned i = 0U; i < 128U; ++i) {
         twiddles[i] = host_power(17, host_br7(i));
@@ -132,7 +133,6 @@ int qs_matvec_openacc(const qs_matvec_key_t *keys, size_t n, qs_matvec_result_t 
                                                sizeof(*partials));
     if (partials == NULL && n != 0U) return -1;
 
-    const double total_start = seconds();
     qs_matvec_key_t *dk = (qs_matvec_key_t *)keys;
     qs_matvec_result_t *dr = out;
 #pragma acc data create(dk[0:n], twiddles[0:128], gammas[0:128], partials[0:n*16], dr[0:n])

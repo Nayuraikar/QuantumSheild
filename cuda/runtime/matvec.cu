@@ -7,13 +7,23 @@
 #include <chrono>
 #include <cstdio>
 #include <limits>
+#include <memory>
 #include <new>
-#include <vector>
+#include <utility>
 
 namespace {
 
 constexpr std::size_t coefficients_per_polynomial = 256U;
 constexpr std::size_t bytes_per_polynomial = sizeof(qs_poly_t);
+
+struct MatvecWorkspace {
+    std::unique_ptr<qs_poly_t[]> packed, compact;
+    std::size_t packed_capacity=0,compact_capacity=0;
+    int16_t *upload=nullptr,*left_ntt=nullptr,*right_ntt=nullptr,*product_ntt=nullptr,*products=nullptr,*accumulator=nullptr;
+    std::size_t upload_capacity=0,product_capacity=0,row_capacity=0;
+    cudaEvent_t start=nullptr,stop=nullptr;
+};
+MatvecWorkspace workspace;
 
 bool checked_product(std::size_t a, std::size_t b, std::size_t *out)
 {
@@ -38,6 +48,7 @@ extern "C" int qs_cuda_matvec_ntt(const qs_matvec_key_t *keys, std::size_t key_c
                                    qs_cuda_matvec_timing_t *timing)
 {
     if (timing != nullptr) *timing = qs_cuda_matvec_timing_t{};
+    const auto total_start = std::chrono::steady_clock::now();
     if (key_count == 0U) return 0;
     if (keys == nullptr || results == nullptr) return -1;
     const int k = keys[0].k;
@@ -62,13 +73,30 @@ extern "C" int qs_cuda_matvec_ntt(const qs_matvec_key_t *keys, std::size_t key_c
 
     /* Products are laid out by column, then key, then row. This lets each
        existing batched polynomial-add launch consume one contiguous column. */
-    std::vector<qs_poly_t> packed;
+    double host_free_ms=0.0;
+    auto host_start = std::chrono::steady_clock::now();
     try {
-        packed.resize(packed_polynomials);
+        if (workspace.packed_capacity < packed_polynomials) {
+            std::unique_ptr<qs_poly_t[]> next(new (std::nothrow) qs_poly_t[packed_polynomials]);
+            if (!next) return -1;
+            auto free_start=std::chrono::steady_clock::now();workspace.packed=std::move(next);
+            host_free_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-free_start).count();
+            workspace.packed_capacity=packed_polynomials;
+        }
+        if (workspace.compact_capacity < row_polynomials) {
+            std::unique_ptr<qs_poly_t[]> next(new (std::nothrow) qs_poly_t[row_polynomials]);
+            if (!next) return -1;
+            auto free_start=std::chrono::steady_clock::now();workspace.compact=std::move(next);
+            host_free_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-free_start).count();
+            workspace.compact_capacity=row_polynomials;
+        }
     } catch (const std::bad_alloc &) {
         return -1;
     }
-    qs_poly_t *left = packed.data();
+    auto host_stop = std::chrono::steady_clock::now();
+    if (timing) timing->host_allocation_ms=std::chrono::duration<double,std::milli>(host_stop-host_start).count()-host_free_ms;
+    const auto pack_start=std::chrono::steady_clock::now();
+    qs_poly_t *left = workspace.packed.get();
     qs_poly_t *right = left + matrix_products;
     qs_poly_t *error = right + matrix_products;
     for (int col = 0; col < k; ++col) {
@@ -84,32 +112,30 @@ extern "C" int qs_cuda_matvec_ntt(const qs_matvec_key_t *keys, std::size_t key_c
     for (std::size_t key = 0; key < key_count; ++key)
         for (int row = 0; row < k; ++row)
             error[key * ks + static_cast<std::size_t>(row)] = keys[key].error[row];
-
-    int16_t *device_upload = nullptr;
-    int16_t *device_left_ntt = nullptr;
-    int16_t *device_right_ntt = nullptr;
-    int16_t *device_product_ntt = nullptr;
-    int16_t *device_products = nullptr;
-    int16_t *device_accumulator = nullptr;
-    cudaEvent_t compute_start = nullptr, compute_stop = nullptr;
+    if(timing)timing->packing_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-pack_start).count();
+    int16_t *&device_upload=workspace.upload,*&device_left_ntt=workspace.left_ntt,*&device_right_ntt=workspace.right_ntt,*&device_product_ntt=workspace.product_ntt,*&device_products=workspace.products,*&device_accumulator=workspace.accumulator;
+    double device_free_ms=0.0;
     int status = 0;
     auto allocate = [&status](void **ptr, std::size_t bytes) {
         if (status == 0) status = report(cudaMalloc(ptr, bytes), "allocation");
     };
-    allocate(reinterpret_cast<void **>(&device_upload), upload_bytes);
-    allocate(reinterpret_cast<void **>(&device_left_ntt), product_bytes);
-    allocate(reinterpret_cast<void **>(&device_right_ntt), product_bytes);
-    allocate(reinterpret_cast<void **>(&device_product_ntt), product_bytes);
-    allocate(reinterpret_cast<void **>(&device_products), product_bytes);
-    allocate(reinterpret_cast<void **>(&device_accumulator), row_bytes);
-    if (status == 0)
-        status = report(cudaEventCreate(&compute_start), "compute-start event creation");
-    if (status == 0)
-        status = report(cudaEventCreate(&compute_stop), "compute-stop event creation");
+    const auto device_alloc_start=std::chrono::steady_clock::now();
+    if(workspace.product_capacity<product_bytes){for(int16_t *p:{device_left_ntt,device_right_ntt,device_product_ntt,device_products})if(p){auto f=std::chrono::steady_clock::now();status=report(cudaFree(p),"reusable product buffer free");device_free_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-f).count();}device_left_ntt=device_right_ntt=device_product_ntt=device_products=nullptr;workspace.product_capacity=0;}
+    auto replace=[&](int16_t **ptr,std::size_t *cap,std::size_t bytes){if(*ptr&&*cap>=bytes)return;if(*ptr){auto f=std::chrono::steady_clock::now();status=report(cudaFree(*ptr),"reusable buffer free");device_free_ms+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-f).count();*ptr=nullptr;}if(status==0){allocate(reinterpret_cast<void **>(ptr),bytes);if(status==0)*cap=bytes;}};
+    replace(&device_upload,&workspace.upload_capacity,upload_bytes);
+    replace(&device_left_ntt,&workspace.product_capacity,product_bytes);
+    replace(&device_right_ntt,&workspace.product_capacity,product_bytes);
+    replace(&device_product_ntt,&workspace.product_capacity,product_bytes);
+    replace(&device_products,&workspace.product_capacity,product_bytes);
+    replace(&device_accumulator,&workspace.row_capacity,row_bytes);
+    if(status==0&&workspace.start==nullptr)status=report(cudaEventCreate(&workspace.start),"compute-start event creation");
+    if(status==0&&workspace.stop==nullptr)status=report(cudaEventCreate(&workspace.stop),"compute-stop event creation");
+    if(timing)timing->device_allocation_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-device_alloc_start).count()-device_free_ms;
+    if(timing)timing->free_ms=host_free_ms+device_free_ms;
 
     if (status == 0) {
         const auto start = std::chrono::steady_clock::now();
-        status = report(cudaMemcpy(device_upload, packed.data(), upload_bytes,
+        status = report(cudaMemcpy(device_upload, workspace.packed.get(), upload_bytes,
                                    cudaMemcpyHostToDevice), "single packed upload");
         const auto stop = std::chrono::steady_clock::now();
         if (status == 0 && timing != nullptr)
@@ -122,7 +148,7 @@ extern "C" int qs_cuda_matvec_ntt(const qs_matvec_key_t *keys, std::size_t key_c
             matrix_products * coefficients_per_polynomial;
         const int16_t *device_error = device_upload +
             2U * matrix_products * coefficients_per_polynomial;
-        status = report(cudaEventRecord(compute_start), "compute-start record");
+        status = report(cudaEventRecord(workspace.start), "compute-start record");
         if (status == 0)
             status = report(qs_cuda_launch_ntt_forward_batch(device_left, device_left_ntt,
                                                              matrix_products, nullptr),
@@ -149,24 +175,19 @@ extern "C" int qs_cuda_matvec_ntt(const qs_matvec_key_t *keys, std::size_t key_c
                 "matrix row accumulation");
         }
         if (status == 0)
-            status = report(cudaEventRecord(compute_stop), "compute-stop record");
-        if (status == 0) status = report(cudaEventSynchronize(compute_stop), "compute sync");
+            status = report(cudaEventRecord(workspace.stop), "compute-stop record");
+        if (status == 0) status = report(cudaEventSynchronize(workspace.stop), "compute sync");
         if (status == 0 && timing != nullptr) {
             float elapsed_ms = 0.0F;
-            status = report(cudaEventElapsedTime(&elapsed_ms, compute_start, compute_stop),
+            status = report(cudaEventElapsedTime(&elapsed_ms, workspace.start, workspace.stop),
                             "compute elapsed-time query");
             timing->device_compute_ms = static_cast<double>(elapsed_ms);
         }
     }
-    std::vector<qs_poly_t> compact_results;
-    try {
-        compact_results.resize(row_polynomials);
-    } catch (const std::bad_alloc &) {
-        status = -1;
-    }
+    const auto unpack_start=std::chrono::steady_clock::now();
     if (status == 0) {
         const auto start = std::chrono::steady_clock::now();
-        status = report(cudaMemcpy(compact_results.data(), device_accumulator, row_bytes,
+        status = report(cudaMemcpy(workspace.compact.get(), device_accumulator, row_bytes,
                                    cudaMemcpyDeviceToHost), "single result download");
         const auto stop = std::chrono::steady_clock::now();
         if (status == 0 && timing != nullptr)
@@ -175,18 +196,12 @@ extern "C" int qs_cuda_matvec_ntt(const qs_matvec_key_t *keys, std::size_t key_c
         if (status == 0) {
             for (std::size_t key = 0; key < key_count; ++key)
                 for (int row = 0; row < k; ++row)
-                    results[key].value[row] = compact_results[key * ks +
+                    results[key].value[row] = workspace.compact[key * ks +
                         static_cast<std::size_t>(row)];
+            if(timing)timing->unpacking_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-unpack_start).count()-timing->device_to_host_ms;
         }
     }
 
-    if (compute_start != nullptr) (void)cudaEventDestroy(compute_start);
-    if (compute_stop != nullptr) (void)cudaEventDestroy(compute_stop);
-    if (device_accumulator != nullptr) (void)cudaFree(device_accumulator);
-    if (device_products != nullptr) (void)cudaFree(device_products);
-    if (device_product_ntt != nullptr) (void)cudaFree(device_product_ntt);
-    if (device_right_ntt != nullptr) (void)cudaFree(device_right_ntt);
-    if (device_left_ntt != nullptr) (void)cudaFree(device_left_ntt);
-    if (device_upload != nullptr) (void)cudaFree(device_upload);
+    if(timing)timing->end_to_end_ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-total_start).count();
     return status;
 }

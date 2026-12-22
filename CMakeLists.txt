@@ -162,6 +162,25 @@ if(QS_ENABLE_CUDA)
         target_link_libraries(qs_matvec_benchmark PRIVATE CUDA::cudart)
         target_compile_definitions(qs_matvec_benchmark PRIVATE QS_HAVE_CUDA=1)
 
+        if(QS_ENABLE_MPI AND MPI_C_FOUND)
+            add_library(quantumshield_mpi_cuda STATIC src/math/qs_matvec_mpi_cuda.c)
+            target_include_directories(quantumshield_mpi_cuda PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+            target_link_libraries(quantumshield_mpi_cuda PUBLIC quantumshield_cpu quantumshield_cuda CUDA::cudart MPI::MPI_C)
+            target_compile_definitions(quantumshield_mpi_cuda PUBLIC QS_HAVE_MPI=1 QS_HAVE_CUDA=1)
+            target_link_libraries(qs_matvec_benchmark PRIVATE quantumshield_mpi_cuda)
+            if(BUILD_TESTING)
+                add_executable(test_matvec_mpi_cuda tests/test_matvec_mpi_cuda.c)
+                target_link_libraries(test_matvec_mpi_cuda PRIVATE quantumshield_mpi_cuda)
+                foreach(QS_MPI_CUDA_RANKS 1 2)
+                    add_test(NAME matrix_vector_mpi_cuda_${QS_MPI_CUDA_RANKS}_ranks
+                        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${QS_MPI_CUDA_RANKS}
+                                ${MPIEXEC_PREFLAGS} $<TARGET_FILE:test_matvec_mpi_cuda> ${MPIEXEC_POSTFLAGS})
+                endforeach()
+                set_tests_properties(matrix_vector_mpi_cuda_1_ranks matrix_vector_mpi_cuda_2_ranks
+                    PROPERTIES SKIP_RETURN_CODE 77)
+            endif()
+        endif()
+
         add_executable(qs_cuda_device_info cuda/runtime/device_info.cu)
         set_target_properties(qs_cuda_device_info PROPERTIES
             CUDA_STANDARD 14

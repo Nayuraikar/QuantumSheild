@@ -229,7 +229,7 @@ static int write_cuda_unavailable(FILE *file, int k, size_t key_count,
                                   const char *status, const char *cpu_model,
                                   long logical_cores)
 {
-    const char *metrics[] = {"compute", "h2d", "d2h", "transfer", "end_to_end"};
+    const char *metrics[] = {"host_allocation","packing","device_allocation","compute","h2d","d2h","unpacking","free","transfer","end_to_end"};
     for (size_t i = 0; i < sizeof(metrics) / sizeof(metrics[0]); ++i)
         if (write_status(file, "cuda_ntt", metrics[i], k, key_count, 1,
                          status, cpu_model, logical_cores) != 0) return -1;
@@ -260,6 +260,27 @@ failed:
 #endif
 
 #ifdef QS_HAVE_MPI
+#ifdef QS_HAVE_CUDA
+static int benchmark_mpi_cuda(FILE *file,int rank,int k,size_t n,uint64_t seed,
+ const qs_matvec_result_t *reference,qs_matvec_result_t *output,const char *model,long cores) {
+ int devices=0,local_rank=0,available=qs_cuda_device_count(&devices)==0;
+ MPI_Comm local=MPI_COMM_NULL;
+ if(MPI_Comm_split_type(MPI_COMM_WORLD,MPI_COMM_TYPE_SHARED,0,MPI_INFO_NULL,&local)!=MPI_SUCCESS)return -1;
+ (void)MPI_Comm_rank(local,&local_rank);(void)MPI_Comm_free(&local);
+ available=available&&local_rank<devices;int all_available=0;
+ if(MPI_Allreduce(&available,&all_available,1,MPI_INT,MPI_MIN,MPI_COMM_WORLD)!=MPI_SUCCESS)return -1;
+ if(!all_available){if(rank==0){const char *m[]={"total","compute","communication"};for(int z=0;z<3;z++)(void)write_status(file,"mpi_cuda_ntt",m[z],k,n,1,"cuda_device_unavailable",model,cores);}return 0;}
+ double total[REPEATS],compute[REPEATS],communication[REPEATS];
+ for(int it=0;it<WARMUPS+REPEATS;it++) {
+  double t=0,c=0,x=0;int status=qs_matvec_ntt_mpi_cuda(k,n,seed,rank==0?output:NULL,&t,&c,&x);
+  if(status!=0){if(rank==0)for(int z=0;z<3;z++){const char *m[]={"total","compute","communication"};(void)write_status(file,"mpi_cuda_ntt",m[z],k,n,1,"mpi_cuda_execution_failed",model,cores);}return -1;}
+  int correct=1;
+  if(it>=WARMUPS){if(rank==0)correct=results_equal(reference,output,n,k);if(MPI_Bcast(&correct,1,MPI_INT,0,MPI_COMM_WORLD)!=MPI_SUCCESS||!correct){if(rank==0)for(int z=0;z<3;z++){const char *m[]={"total","compute","communication"};(void)write_status(file,"mpi_cuda_ntt",m[z],k,n,1,"correctness_failed",model,cores);}return -1;}int s=it-WARMUPS;total[s]=t/1000.;compute[s]=c/1000.;communication[s]=x/1000.;}
+ }
+ if(rank==0)return write_samples(file,"mpi_cuda_ntt","total",k,n,1,total,model,cores)||write_samples(file,"mpi_cuda_ntt","compute",k,n,1,compute,model,cores)||write_samples(file,"mpi_cuda_ntt","communication",k,n,1,communication,model,cores);
+ return 0;
+}
+#endif
 static int benchmark_mpi_method(FILE *file, int rank, int k, size_t key_count,
                                uint64_t seed,
                                const qs_matvec_result_t *serial_reference,
@@ -466,23 +487,26 @@ int main(int argc, char **argv)
                                                  cpu_model, logical_cores);
                     overall_status = 1;
                 } else {
-                    double end_to_end[REPEATS], compute[REPEATS], h2d[REPEATS];
-                    double d2h[REPEATS], transfer[REPEATS];
+                    double end_to_end[REPEATS], host_alloc[REPEATS], packing[REPEATS], device_alloc[REPEATS];
+                    double compute[REPEATS], h2d[REPEATS], d2h[REPEATS], unpack[REPEATS], frees[REPEATS], transfer[REPEATS];
                     int cuda_failed = 0;
                     const char *cuda_failure_status =
                         "cuda_execution_failed_or_device_memory_unavailable";
                     for (int iteration = 0; iteration < WARMUPS + REPEATS; ++iteration) {
                         qs_cuda_matvec_timing_t timing;
-                        const double start = now_seconds();
                         const int result = qs_cuda_matvec_ntt(keys, key_count, gpu, &timing);
-                        const double elapsed = now_seconds() - start;
                         if (result != 0) { cuda_failed = 1; break; }
                         if (iteration >= WARMUPS) {
                             const int sample = iteration - WARMUPS;
-                            end_to_end[sample] = elapsed;
+                            end_to_end[sample] = timing.end_to_end_ms / 1000.0;
+                            host_alloc[sample]=timing.host_allocation_ms/1000.0;
+                            packing[sample]=timing.packing_ms/1000.0;
+                            device_alloc[sample]=timing.device_allocation_ms/1000.0;
                             compute[sample] = timing.device_compute_ms / 1000.0;
                             h2d[sample] = timing.host_to_device_ms / 1000.0;
                             d2h[sample] = timing.device_to_host_ms / 1000.0;
+                            unpack[sample]=timing.unpacking_ms/1000.0;
+                            frees[sample]=timing.free_ms/1000.0;
                             transfer[sample] = h2d[sample] + d2h[sample];
                             if (!results_equal(serial, gpu, key_count, k)) {
                                 cuda_failure_status = "correctness_failed";
@@ -493,12 +517,17 @@ int main(int argc, char **argv)
                     if (cuda_failed) {
                         (void)write_cuda_unavailable(file, k, key_count, cuda_failure_status,
                                                      cpu_model, logical_cores);
-                    } else if (write_samples(file, "cuda_ntt", "compute", k, key_count, 1,
+                    } else if (write_samples(file,"cuda_ntt","host_allocation",k,key_count,1,host_alloc,cpu_model,logical_cores)!=0 ||
+                               write_samples(file,"cuda_ntt","packing",k,key_count,1,packing,cpu_model,logical_cores)!=0 ||
+                               write_samples(file,"cuda_ntt","device_allocation",k,key_count,1,device_alloc,cpu_model,logical_cores)!=0 ||
+                               write_samples(file, "cuda_ntt", "compute", k, key_count, 1,
                                 compute, cpu_model, logical_cores) != 0 ||
                                write_samples(file, "cuda_ntt", "h2d", k, key_count, 1,
                                 h2d, cpu_model, logical_cores) != 0 ||
                                write_samples(file, "cuda_ntt", "d2h", k, key_count, 1,
                                 d2h, cpu_model, logical_cores) != 0 ||
+                               write_samples(file,"cuda_ntt","unpacking",k,key_count,1,unpack,cpu_model,logical_cores)!=0 ||
+                               write_samples(file,"cuda_ntt","free",k,key_count,1,frees,cpu_model,logical_cores)!=0 ||
                                write_samples(file, "cuda_ntt", "transfer", k, key_count, 1,
                                 transfer, cpu_model, logical_cores) != 0 ||
                                write_samples(file, "cuda_ntt", "end_to_end", k, key_count, 1,
@@ -523,6 +552,10 @@ int main(int argc, char **argv)
             if (benchmark_mpi_method(file, rank, k, key_count, seed, serial,
                     serial_output, cpu_model, logical_cores) != 0 && rank == 0)
                 overall_status = 1;
+#ifdef QS_HAVE_CUDA
+            if (benchmark_mpi_cuda(file,rank,k,key_count,seed,serial,serial_output,
+                    cpu_model,logical_cores)!=0&&rank==0)overall_status=1;
+#endif
 #endif
             free(keys); free(serial); free(serial_output);
 #ifdef QS_HAVE_OPENMP

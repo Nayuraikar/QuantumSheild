@@ -19,6 +19,8 @@ The matrix-vector benchmark sweeps 1, 16, 64, 256, 1024, and 4096 independent ke
 
 OpenMP and MPI are optional. CMake detects them when `QS_ENABLE_OPENMP` and `QS_ENABLE_MPI` are enabled. For an MPI run, launch the benchmark with the desired rank count, for example `mpirun -n 4 ./build/qs_matvec_benchmark --output results/matvec-mpi-r4.csv`. MPI distributes whole keys, including uneven partitions and ranks assigned zero keys. MPI CSV time metrics report the slowest rank.
 
+When both MPI and CUDA are available, `mpi_cuda_ntt` assigns each local rank to the GPU with the same local rank, supports uneven key partitions, checks output against serial C, and records total, kernel compute, and communication times. The MPI+CUDA correctness tests use one and two ranks and require at least one visible GPU per local rank.
+
 The convenience target `make test` configures CUDA detection automatically and runs the same checks. On a Mac without NVCC, CMake builds CPU modules only.
 
 ## CUDA development
@@ -81,11 +83,17 @@ sudo apt-get install -y gcc-13 gcc-13-offload-nvptx
 CC=gcc-13 tools/run_openacc.sh
 ```
 
+To build, test, and benchmark the available CPU, MPI, CUDA, and OpenACC
+matrix-vector variants into one folder, run `tools/run_all.sh`. It stores
+build products and CSV files in `results/` by default. OpenACC is run when a
+GCC NVPTX compiler and visible NVIDIA GPU are available.
+
 The test checks the OpenACC device from inside a compute region and fails when
 the region executes on the host. It then compares all output coefficients
 against serial C for k=2, 3, and 4 at 1, 16, 17, 256, and 1024 keys. The
 benchmark uses 1, 16, 64, 256, 1024, and 4096 keys for every method, with five
 warm-ups and 30 measured repetitions. It writes `compute`,
 `transfer` (host to device plus device to host), and `end_to_end` rows to the
-same CSV schema as the other methods. OpenACC timings are not available on
+same CSV schema as the other methods, including compiler flags, build type,
+and Git revision metadata. OpenACC timings are not available on
 machines without a working NVPTX device compiler and GPU.

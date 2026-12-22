@@ -55,9 +55,15 @@ typedef struct {
 } qs_awacs_decision_t;
 
 typedef struct {
+    double host_allocation_ms;
+    double packing_ms;
+    double device_allocation_ms;
     double host_to_device_ms;
     double device_compute_ms;
     double device_to_host_ms;
+    double unpacking_ms;
+    double free_ms;
+    double end_to_end_ms;
 } qs_cuda_matvec_timing_t;
 
 /* Select/validate a supported host execution configuration. Returns 0 on success. */
@@ -80,6 +86,7 @@ int qs_cuda_awacs_poly_mul(const qs_poly_t *left, const qs_poly_t *right,
 
 /* Host APIs return 0 on success and -1 on CUDA/runtime/argument failure. */
 int qs_cuda_device_count(int *count);
+int qs_cuda_set_device(int device);
 int qs_cuda_modular(qs_cuda_mod_operation_t operation,
                     const int64_t *left, const int64_t *right,
                     int32_t *output, size_t count);

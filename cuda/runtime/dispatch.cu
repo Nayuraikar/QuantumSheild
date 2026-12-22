@@ -200,6 +200,13 @@ extern "C" int qs_cuda_device_count(int *count)
     return qs_cuda_report(result, "cudaGetDeviceCount");
 }
 
+extern "C" int qs_cuda_set_device(int device)
+{
+    int count = 0;
+    if (device < 0 || qs_cuda_device_count(&count) != 0 || device >= count) return -1;
+    return qs_cuda_report(cudaSetDevice(device), "cudaSetDevice");
+}
+
 extern "C" int qs_cuda_modular(qs_cuda_mod_operation_t operation,
                                const int64_t *left, const int64_t *right,
                                int32_t *output, std::size_t count)
