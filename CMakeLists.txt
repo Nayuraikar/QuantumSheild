@@ -98,7 +98,15 @@ if(QS_ENABLE_OPENACC)
     target_include_directories(quantumshield_openacc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(quantumshield_openacc PUBLIC quantumshield_cpu)
     target_compile_options(quantumshield_openacc PRIVATE ${QS_OPENACC_FLAGS})
-    target_link_options(quantumshield_openacc INTERFACE ${QS_OPENACC_FLAGS})
+    # Keep each option as one shell token; both distinct -foffload-options
+    # arguments must survive CMake's link-option de-duplication.
+    target_link_options(quantumshield_openacc INTERFACE
+        "SHELL:-fopenacc"
+        "SHELL:-foffload=nvptx-none"
+        "SHELL:-foffload-options=nvptx-none=-misa=sm_35"
+        "SHELL:-foffload-options=nvptx-none=-Wa,--no-verify"
+        "SHELL:-fcf-protection=none"
+        "SHELL:-fno-stack-protector")
     target_compile_definitions(quantumshield_openacc PUBLIC QS_HAVE_OPENACC=1)
     target_link_libraries(qs_matvec_benchmark PRIVATE quantumshield_openacc)
     target_compile_options(qs_matvec_benchmark PRIVATE ${QS_OPENACC_FLAGS})
@@ -179,6 +187,9 @@ if(QS_ENABLE_CUDA)
             CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}"
         )
         target_link_libraries(qs_matvec_benchmark PRIVATE quantumshield_cuda)
+        set_property(TARGET qs_matvec_benchmark PROPERTY LINKER_LANGUAGE C)
+        find_package(CUDAToolkit REQUIRED)
+        target_link_libraries(qs_matvec_benchmark PRIVATE CUDA::cudart)
         target_compile_definitions(qs_matvec_benchmark PRIVATE QS_HAVE_CUDA=1)
 
         add_executable(qs_cuda_device_info cuda/runtime/device_info.cu)
