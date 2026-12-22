@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -eu
 
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
 CC=${CC:-gcc}
 BUILD_DIR=${QS_OPENACC_BUILD_DIR:-/tmp/quantumshield-openacc}
 CSV_PATH=${QS_OPENACC_CSV:-matvec_openacc_observations.csv}
@@ -30,10 +32,14 @@ SOURCES=(
     src/math/qs_matvec_openacc.c
 )
 
+printf '%s\n' '[run_openacc] Building OpenACC correctness test.'
 "$CC" "${FLAGS[@]}" "${SOURCES[@]}" tests/test_matvec_openacc.c \
     -o "$BUILD_DIR/test_matvec_openacc"
+printf '%s\n' '[run_openacc] Running OpenACC correctness test.'
 "$BUILD_DIR/test_matvec_openacc"
 
+printf '%s\n' '[run_openacc] Building OpenACC benchmark.'
 "$CC" "${FLAGS[@]}" "${META_FLAGS[@]}" "${SOURCES[@]}" benchmarks/matvec_benchmark.c \
     -o "$BUILD_DIR/qs_matvec_benchmark"
+printf '%s\n' '[run_openacc] Running OpenACC benchmark.'
 "$BUILD_DIR/qs_matvec_benchmark" --output "$CSV_PATH"

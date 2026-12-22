@@ -49,7 +49,8 @@ int qs_matvec_ntt_mpi(int k, size_t key_count, uint64_t seed,
 int qs_matvec_ntt_mpi_cuda(int k, size_t key_count, uint64_t seed,
                            qs_matvec_result_t *root_results,
                            double *total_ms, double *compute_ms,
-                           double *communication_ms);
+                           double *communication_ms, double *cuda_runtime_ms,
+                           double *mpi_control_ms);
 #endif
 #endif
 

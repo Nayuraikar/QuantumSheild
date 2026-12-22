@@ -19,8 +19,8 @@ int main(int argc,char **argv) {
   if(!all)failed=1;
   if(!failed&&rank==0){qs_matvec_key_t *keys=malloc(n*sizeof(*keys));if(!keys||qs_matvec_generate(keys,n,k,UINT64_C(0x514d4154564543)^n^(uint64_t)k)||qs_matvec_ntt(keys,n,expected))failed=1;free(keys);}
   MPI_Bcast(&failed,1,MPI_INT,0,MPI_COMM_WORLD);
-  double total=0,compute=0,communication=0;
-  if(!failed&&qs_matvec_ntt_mpi_cuda(k,n,UINT64_C(0x514d4154564543)^n^(uint64_t)k,actual,&total,&compute,&communication)!=0)failed=1;
+  double total=0,compute=0,communication=0,cuda_runtime=0,mpi_control=0;
+  if(!failed&&qs_matvec_ntt_mpi_cuda(k,n,UINT64_C(0x514d4154564543)^n^(uint64_t)k,actual,&total,&compute,&communication,&cuda_runtime,&mpi_control)!=0)failed=1;
   if(!failed&&rank==0) {
    for(size_t i=0;i<n&&!failed;i++)for(int row=0;row<k&&!failed;row++)for(int c=0;c<256;c++)
     if(expected[i].value[row].coefficients[c]!=actual[i].value[row].coefficients[c]) {

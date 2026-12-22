@@ -14,7 +14,8 @@ static int fail_rank(int rank, const char *reason)
 
 int qs_matvec_ntt_mpi_cuda(int k, size_t n, uint64_t seed,
                            qs_matvec_result_t *root_out, double *total_ms,
-                           double *compute_ms, double *communication_ms)
+                           double *compute_ms, double *communication_ms,
+                           double *cuda_runtime_ms, double *mpi_control_ms)
 {
     int rank = 0, ranks = 0, local_rank = 0, devices = 0;
     MPI_Comm local = MPI_COMM_NULL;
@@ -135,12 +136,21 @@ int qs_matvec_ntt_mpi_cuda(int k, size_t n, uint64_t seed,
     }
 
     double local_total = MPI_Wtime() - start, total = 0.0, compute = 0.0;
-    double max_communication = 0.0;
+    double max_communication = 0.0, local_cuda_runtime = 0.0, max_cuda_runtime = 0.0;
+    double local_mpi_control = 0.0, max_mpi_control = 0.0;
+    local_cuda_runtime = (timing.end_to_end_ms - timing.device_compute_ms) / 1000.0;
+    local_mpi_control = local_total - communication - timing.end_to_end_ms / 1000.0;
+    if (local_cuda_runtime < 0.0) local_cuda_runtime = 0.0;
+    if (local_mpi_control < 0.0) local_mpi_control = 0.0;
     int reduce_status = MPI_Allreduce(&local_total, &total, 1, MPI_DOUBLE,
                                       MPI_MAX, MPI_COMM_WORLD) == MPI_SUCCESS ? 0 : -1;
     if (MPI_Allreduce(&timing.device_compute_ms, &compute, 1, MPI_DOUBLE,
                       MPI_MAX, MPI_COMM_WORLD) != MPI_SUCCESS) reduce_status = -1;
     if (MPI_Allreduce(&communication, &max_communication, 1, MPI_DOUBLE,
+                      MPI_MAX, MPI_COMM_WORLD) != MPI_SUCCESS) reduce_status = -1;
+    if (MPI_Allreduce(&local_cuda_runtime, &max_cuda_runtime, 1, MPI_DOUBLE,
+                      MPI_MAX, MPI_COMM_WORLD) != MPI_SUCCESS) reduce_status = -1;
+    if (MPI_Allreduce(&local_mpi_control, &max_mpi_control, 1, MPI_DOUBLE,
                       MPI_MAX, MPI_COMM_WORLD) != MPI_SUCCESS) reduce_status = -1;
     if (reduce_status != 0) {
         (void)fail_rank(rank, "timing reductions failed");
@@ -149,6 +159,8 @@ int qs_matvec_ntt_mpi_cuda(int k, size_t n, uint64_t seed,
     if (total_ms) *total_ms = total * 1000.0;
     if (compute_ms) *compute_ms = compute;
     if (communication_ms) *communication_ms = max_communication * 1000.0;
+    if (cuda_runtime_ms) *cuda_runtime_ms = max_cuda_runtime * 1000.0;
+    if (mpi_control_ms) *mpi_control_ms = max_mpi_control * 1000.0;
     free(root_keys); free(local_keys); free(local_results);
     free(key_counts); free(key_offsets); free(result_counts); free(result_offsets);
     return 0;

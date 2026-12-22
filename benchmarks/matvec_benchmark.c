@@ -269,15 +269,15 @@ static int benchmark_mpi_cuda(FILE *file,int rank,int k,size_t n,uint64_t seed,
  (void)MPI_Comm_rank(local,&local_rank);(void)MPI_Comm_free(&local);
  available=available&&local_rank<devices;int all_available=0;
  if(MPI_Allreduce(&available,&all_available,1,MPI_INT,MPI_MIN,MPI_COMM_WORLD)!=MPI_SUCCESS)return -1;
- if(!all_available){if(rank==0){const char *m[]={"total","compute","communication"};for(int z=0;z<3;z++)(void)write_status(file,"mpi_cuda_ntt",m[z],k,n,1,"cuda_device_unavailable",model,cores);}return 0;}
- double total[REPEATS],compute[REPEATS],communication[REPEATS];
+ if(!all_available){if(rank==0){const char *m[]={"total","compute","communication","cuda_runtime","mpi_control"};for(int z=0;z<5;z++)(void)write_status(file,"mpi_cuda_ntt",m[z],k,n,1,"cuda_device_unavailable",model,cores);}return 0;}
+ double total[REPEATS],compute[REPEATS],communication[REPEATS],cuda_runtime[REPEATS],mpi_control[REPEATS];
  for(int it=0;it<WARMUPS+REPEATS;it++) {
-  double t=0,c=0,x=0;int status=qs_matvec_ntt_mpi_cuda(k,n,seed,rank==0?output:NULL,&t,&c,&x);
-  if(status!=0){if(rank==0)for(int z=0;z<3;z++){const char *m[]={"total","compute","communication"};(void)write_status(file,"mpi_cuda_ntt",m[z],k,n,1,"mpi_cuda_execution_failed",model,cores);}return -1;}
+  double t=0,c=0,x=0,cr=0,mc=0;int status=qs_matvec_ntt_mpi_cuda(k,n,seed,rank==0?output:NULL,&t,&c,&x,&cr,&mc);
+  if(status!=0){if(rank==0)for(int z=0;z<5;z++){const char *m[]={"total","compute","communication","cuda_runtime","mpi_control"};(void)write_status(file,"mpi_cuda_ntt",m[z],k,n,1,"mpi_cuda_execution_failed",model,cores);}return -1;}
   int correct=1;
-  if(it>=WARMUPS){if(rank==0)correct=results_equal(reference,output,n,k);if(MPI_Bcast(&correct,1,MPI_INT,0,MPI_COMM_WORLD)!=MPI_SUCCESS||!correct){if(rank==0)for(int z=0;z<3;z++){const char *m[]={"total","compute","communication"};(void)write_status(file,"mpi_cuda_ntt",m[z],k,n,1,"correctness_failed",model,cores);}return -1;}int s=it-WARMUPS;total[s]=t/1000.;compute[s]=c/1000.;communication[s]=x/1000.;}
+  if(it>=WARMUPS){if(rank==0)correct=results_equal(reference,output,n,k);if(MPI_Bcast(&correct,1,MPI_INT,0,MPI_COMM_WORLD)!=MPI_SUCCESS||!correct){if(rank==0)for(int z=0;z<5;z++){const char *m[]={"total","compute","communication","cuda_runtime","mpi_control"};(void)write_status(file,"mpi_cuda_ntt",m[z],k,n,1,"correctness_failed",model,cores);}return -1;}int s=it-WARMUPS;total[s]=t/1000.;compute[s]=c/1000.;communication[s]=x/1000.;cuda_runtime[s]=cr/1000.;mpi_control[s]=mc/1000.;}
  }
- if(rank==0)return write_samples(file,"mpi_cuda_ntt","total",k,n,1,total,model,cores)||write_samples(file,"mpi_cuda_ntt","compute",k,n,1,compute,model,cores)||write_samples(file,"mpi_cuda_ntt","communication",k,n,1,communication,model,cores);
+ if(rank==0)return write_samples(file,"mpi_cuda_ntt","total",k,n,1,total,model,cores)||write_samples(file,"mpi_cuda_ntt","compute",k,n,1,compute,model,cores)||write_samples(file,"mpi_cuda_ntt","communication",k,n,1,communication,model,cores)||write_samples(file,"mpi_cuda_ntt","cuda_runtime",k,n,1,cuda_runtime,model,cores)||write_samples(file,"mpi_cuda_ntt","mpi_control",k,n,1,mpi_control,model,cores);
  return 0;
 }
 #endif
