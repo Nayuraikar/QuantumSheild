@@ -305,7 +305,10 @@ int run_cuda_tests()
         }
         if(batch_count==3U || batch_count==17U || batch_count==64U){
             std::vector<qs_poly_t> chunked(batch_count);
-            for(size_t chunk: {size_t(1),size_t(2),size_t(3),size_t(16),batch_count,size_t(0)}){
+            const std::vector<size_t> valid_chunks = batch_count == 3U
+                ? std::vector<size_t>{1,2,3,0}
+                : std::vector<size_t>{1,2,3,16,batch_count,0};
+            for(size_t chunk: valid_chunks){
                 const size_t effective=chunk;
                 int awacs_status=qs_cuda_awacs_forward(inputs.data(),chunked.data(),batch_count,QS_AWACS_FIXED,QS_AWACS_LATENCY,effective,nullptr);
                 if(awacs_status!=0){report_awacs_status("chunked-forward-ntt",QS_AWACS_FIXED,batch_count,effective,awacs_status);return 1;}
@@ -314,21 +317,29 @@ int run_cuda_tests()
                 if(awacs_status!=0){report_awacs_status("chunked-inverse-ntt",QS_AWACS_FIXED,batch_count,effective,awacs_status);return 1;}
                 if(!same_batch(gpu_inverse.data(),chunked.data(),batch_count,"AWACS chunked inverse")) { std::fprintf(stderr,"AWACS mismatch context: operation=chunked-inverse-ntt policy=fixed batch_count=%zu chunk_size=%zu\n",batch_count,effective); ++failures; }
             }
+            const size_t invalid_chunk=batch_count+1;
             const int invalid_chunk_status=qs_cuda_awacs_forward(inputs.data(),chunked.data(),batch_count,
-                QS_AWACS_FIXED,QS_AWACS_LATENCY,batch_count+1,nullptr);
-            if(invalid_chunk_status==0){ std::fprintf(stderr,"AWACS accepted chunk larger than batch: batch_count=%zu\n",batch_count); ++failures; }
+                QS_AWACS_FIXED,QS_AWACS_LATENCY,invalid_chunk,nullptr);
+            if(invalid_chunk_status==0){ std::fprintf(stderr,"AWACS accepted forward chunk=%zu for batch_count=%zu\n",invalid_chunk,batch_count); ++failures; }
+            const int invalid_inverse_status=qs_cuda_awacs_inverse(inputs.data(),chunked.data(),batch_count,
+                QS_AWACS_FIXED,QS_AWACS_LATENCY,invalid_chunk,nullptr);
+            if(invalid_inverse_status==0){ std::fprintf(stderr,"AWACS accepted inverse chunk=%zu for batch_count=%zu\n",invalid_chunk,batch_count); ++failures; }
         }
         if(batch_count==3U || batch_count==17U || batch_count==64U){
             std::vector<qs_poly_t> chunked(batch_count);
-            for(size_t chunk: {size_t(1),size_t(2),size_t(3),size_t(16),batch_count,size_t(0)}){
+            const std::vector<size_t> valid_chunks = batch_count == 3U
+                ? std::vector<size_t>{1,2,3,0}
+                : std::vector<size_t>{1,2,3,16,batch_count,0};
+            for(size_t chunk: valid_chunks){
                 const size_t effective=chunk;
                 const int awacs_status=qs_cuda_awacs_poly_mul(inputs.data(),right.data(),chunked.data(),batch_count,QS_AWACS_FIXED,QS_AWACS_LATENCY,effective,nullptr);
                 if(awacs_status!=0){report_awacs_status("chunked-polynomial-multiply",QS_AWACS_FIXED,batch_count,effective,awacs_status);return 1;}
                 if(!same_batch(gpu_products.data(),chunked.data(),batch_count,"AWACS chunked product")) { std::fprintf(stderr,"AWACS mismatch context: operation=chunked-polynomial-multiply policy=fixed batch_count=%zu chunk_size=%zu\n",batch_count,effective); ++failures; }
             }
+            const size_t invalid_chunk=batch_count+1;
             const int invalid_chunk_status=qs_cuda_awacs_poly_mul(inputs.data(),right.data(),chunked.data(),batch_count,
-                QS_AWACS_FIXED,QS_AWACS_LATENCY,batch_count+1,nullptr);
-            if(invalid_chunk_status==0){ std::fprintf(stderr,"AWACS accepted product chunk larger than batch: batch_count=%zu\n",batch_count); ++failures; }
+                QS_AWACS_FIXED,QS_AWACS_LATENCY,invalid_chunk,nullptr);
+            if(invalid_chunk_status==0){ std::fprintf(stderr,"AWACS accepted product chunk=%zu for batch_count=%zu\n",invalid_chunk,batch_count); ++failures; }
         }
         if (batch_count == 1U) {
             qs_poly_t single_forward{};
