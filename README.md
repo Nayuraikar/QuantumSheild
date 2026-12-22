@@ -72,18 +72,13 @@ An initial opt-in AWACS host selector is available in CUDA builds through `qs_aw
 FIPS 203 is the authoritative algorithm source: [NIST FIPS 203](https://doi.org/10.6028/NIST.FIPS.203). Implementations must follow the standard exactly. The code here is an incomplete research prototype and must not be used to protect real data.
 # OpenACC matrix-vector benchmark (Kaggle T4 / GCC 13)
 
-OpenACC is optional and off by default. On a Kaggle GPU notebook, install the
-GCC 13 NVPTX offload compiler and configure with that compiler selected:
+OpenACC builds separately from CMake. On a Kaggle GPU notebook, install the
+GCC 13 NVPTX offload compiler and run the direct GCC driver script:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y gcc-13 g++-13 gcc-13-offload-nvptx
-cmake -S . -B build-openacc -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_COMPILER=gcc-13 -DQS_ENABLE_OPENACC=ON \
-  -DQS_ENABLE_CUDA=OFF -DQS_ENABLE_MPI=OFF -DQS_ENABLE_OPENMP=OFF
-cmake --build build-openacc --target test_matvec_openacc qs_matvec_benchmark -j2
-ctest --test-dir build-openacc --output-on-failure -R matrix_vector_openacc_device
-./build-openacc/qs_matvec_benchmark --output matvec_observations.csv
+sudo apt-get install -y gcc-13 gcc-13-offload-nvptx
+CC=gcc-13 tools/run_openacc.sh
 ```
 
 The test checks the OpenACC device from inside a compute region and fails when

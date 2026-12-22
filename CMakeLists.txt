@@ -9,7 +9,6 @@ include(CTest)
 option(QS_ENABLE_CUDA "Build CUDA components when a CUDA compiler is available" ON)
 option(QS_ENABLE_OPENMP "Build OpenMP matrix-vector workload when OpenMP is available" ON)
 option(QS_ENABLE_MPI "Build MPI matrix-vector workload when MPI is available" ON)
-option(QS_ENABLE_OPENACC "Build OpenACC matrix-vector workload (requires GCC OpenACC offload)" OFF)
 set(QS_CUDA_ARCHITECTURES "" CACHE STRING
     "CUDA architectures for QuantumShield targets (empty uses the detected toolchain default)")
 
@@ -88,35 +87,6 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(qs_matvec_benchmark PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
-if(QS_ENABLE_OPENACC)
-    set(QS_OPENACC_FLAGS
-        -fopenacc -foffload=nvptx-none
-        -foffload-options=nvptx-none=-misa=sm_35
-        -foffload-options=nvptx-none=-Wa,--no-verify
-        -fcf-protection=none -fno-stack-protector)
-    add_library(quantumshield_openacc STATIC src/math/qs_matvec_openacc.c)
-    target_include_directories(quantumshield_openacc PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(quantumshield_openacc PUBLIC quantumshield_cpu)
-    target_compile_options(quantumshield_openacc PRIVATE ${QS_OPENACC_FLAGS})
-    # Keep each option as one shell token; both distinct -foffload-options
-    # arguments must survive CMake's link-option de-duplication.
-    target_link_options(quantumshield_openacc INTERFACE
-        "SHELL:-fopenacc"
-        "SHELL:-foffload=nvptx-none"
-        "SHELL:-foffload-options=nvptx-none=-misa=sm_35"
-        "SHELL:-foffload-options=nvptx-none=-Wa,--no-verify"
-        "SHELL:-fcf-protection=none"
-        "SHELL:-fno-stack-protector")
-    target_compile_definitions(quantumshield_openacc PUBLIC QS_HAVE_OPENACC=1)
-    target_link_libraries(qs_matvec_benchmark PRIVATE quantumshield_openacc)
-    target_compile_options(qs_matvec_benchmark PRIVATE ${QS_OPENACC_FLAGS})
-    if(BUILD_TESTING)
-        add_executable(test_matvec_openacc tests/test_matvec_openacc.c)
-        target_link_libraries(test_matvec_openacc PRIVATE quantumshield_openacc)
-        target_compile_options(test_matvec_openacc PRIVATE ${QS_OPENACC_FLAGS})
-        add_test(NAME matrix_vector_openacc_device COMMAND test_matvec_openacc)
-    endif()
-endif()
 execute_process(COMMAND git rev-parse --short HEAD
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     OUTPUT_VARIABLE QS_SOURCE_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
