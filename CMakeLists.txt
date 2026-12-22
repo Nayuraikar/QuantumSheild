@@ -95,6 +95,11 @@ if(QS_ENABLE_CUDA)
         enable_language(CUDA)
         if(QS_CUDA_ARCHITECTURES)
             set(CMAKE_CUDA_ARCHITECTURES "${QS_CUDA_ARCHITECTURES}")
+            set(QS_EFFECTIVE_CUDA_ARCHITECTURES "${QS_CUDA_ARCHITECTURES}")
+        else()
+            # OFF preserves the CUDA compiler's default architecture selection
+            # without passing an empty CUDA_ARCHITECTURES value to any target.
+            set(QS_EFFECTIVE_CUDA_ARCHITECTURES OFF)
         endif()
 
         add_library(quantumshield_cuda STATIC
@@ -116,6 +121,7 @@ if(QS_ENABLE_CUDA)
         set_target_properties(quantumshield_cuda PROPERTIES
             CUDA_STANDARD 14
             CUDA_STANDARD_REQUIRED YES
+            CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}"
         )
         target_link_libraries(qs_matvec_benchmark PRIVATE quantumshield_cuda)
         target_compile_definitions(qs_matvec_benchmark PRIVATE QS_HAVE_CUDA=1)
@@ -124,6 +130,7 @@ if(QS_ENABLE_CUDA)
         set_target_properties(qs_cuda_device_info PROPERTIES
             CUDA_STANDARD 14
             CUDA_STANDARD_REQUIRED YES
+            CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}"
         )
 
         if(BUILD_TESTING)
@@ -133,6 +140,7 @@ if(QS_ENABLE_CUDA)
             set_target_properties(test_cuda PROPERTIES
                 CUDA_STANDARD 14
                 CUDA_STANDARD_REQUIRED YES
+                CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}"
             )
             add_test(NAME cuda_correctness COMMAND test_cuda)
             set_tests_properties(cuda_correctness PROPERTIES SKIP_RETURN_CODE 77)
@@ -154,7 +162,10 @@ if(QS_ENABLE_CUDA)
         set_target_properties(qs_cuda_benchmark PROPERTIES
             CUDA_STANDARD 14
             CUDA_STANDARD_REQUIRED YES
+            CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}"
         )
+        set_property(TARGET qs_matvec_benchmark PROPERTY
+            CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}")
     else()
         message(STATUS "CUDA compiler not found; building CPU components only")
     endif()

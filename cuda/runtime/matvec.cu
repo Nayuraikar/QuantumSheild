@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdio>
 #include <limits>
+#include <new>
 #include <vector>
 
 namespace {
@@ -61,7 +62,12 @@ extern "C" int qs_cuda_matvec_ntt(const qs_matvec_key_t *keys, std::size_t key_c
 
     /* Products are laid out by column, then key, then row. This lets each
        existing batched polynomial-add launch consume one contiguous column. */
-    std::vector<qs_poly_t> packed(packed_polynomials);
+    std::vector<qs_poly_t> packed;
+    try {
+        packed.resize(packed_polynomials);
+    } catch (const std::bad_alloc &) {
+        return -1;
+    }
     qs_poly_t *left = packed.data();
     qs_poly_t *right = left + matrix_products;
     qs_poly_t *error = right + matrix_products;
@@ -152,7 +158,12 @@ extern "C" int qs_cuda_matvec_ntt(const qs_matvec_key_t *keys, std::size_t key_c
             timing->device_compute_ms = static_cast<double>(elapsed_ms);
         }
     }
-    std::vector<qs_poly_t> compact_results(row_polynomials);
+    std::vector<qs_poly_t> compact_results;
+    try {
+        compact_results.resize(row_polynomials);
+    } catch (const std::bad_alloc &) {
+        status = -1;
+    }
     if (status == 0) {
         const auto start = std::chrono::steady_clock::now();
         status = report(cudaMemcpy(compact_results.data(), device_accumulator, row_bytes,
