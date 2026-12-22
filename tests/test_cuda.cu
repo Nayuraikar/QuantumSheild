@@ -7,6 +7,7 @@
 #include <cinttypes>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <initializer_list>
 #include <vector>
@@ -64,6 +65,25 @@ int run_cuda_tests()
 {
     int failures = 0;
     constexpr uint32_t test_seed = 0x51A7E123U;
+
+    int current_device=0;
+    if(cudaGetDevice(&current_device)!=cudaSuccess)return 1;
+    qs_awacs_workload_t aw{QS_AWACS_POLY_MULTIPLY,17,17,256,current_device,QS_AWACS_THROUGHPUT};
+    qs_awacs_configuration_t ac{}; qs_awacs_decision_t ad{};
+    if(qs_awacs_select_configuration(&aw,QS_AWACS_FIXED,&ac,&ad)!=0 || ac.batch_chunk_size!=17 ||
+       ac.variant!=QS_AWACS_BATCH || qs_awacs_validate_configuration(&aw,&ac)!=0)return 1;
+    qs_awacs_configuration_t rule{}; qs_awacs_decision_t rd{};
+    if(qs_awacs_select_configuration(&aw,QS_AWACS_RULE_BASED,&rule,&rd)!=0 ||
+       rule.batch_chunk_size!=16 || std::strcmp(rule.configuration_id,
+       "batch-fixed128x256-c16")!=0)return 1;
+    qs_awacs_workload_t invalid=aw; invalid.coefficient_count=255;
+    if(qs_awacs_select_configuration(&invalid,QS_AWACS_FIXED,&ac,&ad)==0)return 1;
+    invalid=aw; invalid.operation=static_cast<qs_awacs_operation_t>(99);
+    if(qs_awacs_select_configuration(&invalid,QS_AWACS_FIXED,&ac,&ad)==0)return 1;
+    invalid=aw; invalid.polynomial_count=0; invalid.batch_count=0;
+    if(qs_awacs_select_configuration(&invalid,QS_AWACS_FIXED,&ac,&ad)==0)return 1;
+    rule.launch_id=static_cast<qs_awacs_launch_id_t>(99);
+    if(qs_awacs_validate_configuration(&aw,&rule)==0)return 1;
 
     const int64_t modular_left[] = {INT64_MIN, INT64_MAX, -3329, -1, 0, 1, 3328, 3329, 5000};
     const int64_t modular_right[] = {-7, 19, INT64_MIN, INT64_MAX, 0, -1, 2, 3, -4000};
@@ -235,6 +255,26 @@ int run_cuda_tests()
             }
             failures += check_poly("batched-round-trip", reduced, gpu_round_trip[polynomial], seed,
                                    inputs[polynomial]);
+        }
+        if(batch_count==3U || batch_count==17U || batch_count==64U){
+            std::vector<qs_poly_t> chunked(batch_count);
+            for(size_t chunk: {size_t(1),size_t(3),batch_count,batch_count+1}){
+                const size_t effective=chunk>batch_count?0:chunk;
+                if(qs_cuda_awacs_forward(inputs.data(),chunked.data(),batch_count,QS_AWACS_FIXED,
+                    QS_AWACS_LATENCY,effective,nullptr)!=0)return 1;
+                failures+=static_cast<int>(!same_batch(gpu_forward.data(),chunked.data(),batch_count,"AWACS chunked forward"));
+                if(qs_cuda_awacs_inverse(inputs.data(),chunked.data(),batch_count,QS_AWACS_FIXED,
+                    QS_AWACS_LATENCY,effective,nullptr)!=0)return 1;
+                failures+=static_cast<int>(!same_batch(gpu_inverse.data(),chunked.data(),batch_count,"AWACS chunked inverse"));
+            }
+        }
+        if(batch_count==3U || batch_count==17U || batch_count==64U){
+            std::vector<qs_poly_t> chunked(batch_count);
+            for(size_t chunk: {size_t(1),size_t(3),batch_count,batch_count+1}){
+                if(qs_cuda_awacs_poly_mul(inputs.data(),right.data(),chunked.data(),batch_count,
+                    QS_AWACS_FIXED,QS_AWACS_LATENCY,chunk>batch_count?0:chunk,nullptr)!=0)return 1;
+                failures+=static_cast<int>(!same_batch(gpu_products.data(),chunked.data(),batch_count,"AWACS chunked product"));
+            }
         }
         if (batch_count == 1U) {
             qs_poly_t single_forward{};

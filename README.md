@@ -53,6 +53,8 @@ Alternatively, after making `tools/clone_to_kaggle.sh` available, run it with th
 
 AWACS (Adaptive Workload-Aware Configuration Selector) is a proposed project component. Its usefulness and contribution must be evaluated against explicit baselines and related work before making novelty or performance claims. See [architecture](docs/architecture.md) and [research gap](docs/research_gap.md).
 
+An initial opt-in AWACS host selector is available in CUDA builds through `qs_awacs_select_configuration` and `qs_cuda_awacs_forward`, `qs_cuda_awacs_inverse`, and `qs_cuda_awacs_poly_mul`. It supports the existing fixed kernel mappings and host-side batch chunking; it does not add alternate kernel geometry or claim a performance improvement. See [AWACS architecture](docs/awacs_architecture.md), [experiments](docs/awacs_experiments.md), and [implementation status](docs/awacs_implementation_status.md).
+
 ## Repository map
 
 `include/` contains public interfaces; `src/` contains portable CPU code; `cuda/` contains CUDA experiments; `tests/` contains correctness tests; `benchmarks/` and `experiments/` are reserved for measured evaluation. Benchmark result files should only be populated with actual runs and their environment metadata.

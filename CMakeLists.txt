@@ -50,6 +50,7 @@ if(QS_ENABLE_CUDA)
             cuda/kernels/poly_mul.cu
             cuda/runtime/gpu_memory.cu
             cuda/runtime/dispatch.cu
+            cuda/runtime/awacs.cu
         )
         target_include_directories(quantumshield_cuda
             PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include

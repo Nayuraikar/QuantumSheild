@@ -316,3 +316,63 @@ extern "C" int qs_cuda_poly_mul_batch(const qs_poly_t *left, const qs_poly_t *ri
 {
     return run_poly_mul_batch(left, right, output, batch_count);
 }
+
+namespace {
+int awacs_execute_transform(const qs_poly_t *input, qs_poly_t *output, size_t count,
+                            bool inverse, qs_awacs_policy_t policy,
+                            qs_awacs_objective_t objective, size_t explicit_chunk,
+                            qs_awacs_decision_t *decision)
+{
+    if(count==0 || !input || !output || count>std::numeric_limits<size_t>::max()/polynomial_bytes) return -1;
+    int device=0; if(cudaGetDevice(&device)!=cudaSuccess) return -1;
+    qs_awacs_workload_t w{inverse?QS_AWACS_INVERSE_NTT:QS_AWACS_FORWARD_NTT,
+        count,count,256,device,objective}; qs_awacs_configuration_t c{}; qs_awacs_decision_t d{};
+    if(qs_awacs_select_configuration(&w,policy,&c,&d)!=0) return -1;
+    if(explicit_chunk){ if(explicit_chunk>count) return -1; c.batch_chunk_size=explicit_chunk; d.chunk_size=explicit_chunk;
+        std::snprintf(d.configuration_id,sizeof(d.configuration_id),"%s-c%zu",c.variant==QS_AWACS_SINGLE?"single-fixed128x256":"batch-fixed128x256",explicit_chunk); }
+    if(qs_awacs_validate_configuration(&w,&c)!=0) return -1;
+    if(decision)*decision=d;
+    if(count==1) return inverse?run_transform(input,output,true):run_transform(input,output,false);
+    const size_t cap=c.batch_chunk_size, bytes=cap*polynomial_bytes;
+    void *di=nullptr,*doo=nullptr; if(qs_cuda_allocate(&di,bytes)||qs_cuda_allocate(&doo,bytes)){qs_cuda_release(di);qs_cuda_release(doo);return -1;}
+    int status=0;
+    for(size_t off=0;off<count && status==0;){size_t n=count-off<cap?count-off:cap;size_t nb=n*polynomial_bytes;
+        if(qs_cuda_copy_to_device(di,input+off,nb)!=0 || qs_cuda_report(inverse?
+          qs_cuda_launch_ntt_inverse_batch((int16_t*)di,(int16_t*)doo,n,nullptr):
+          qs_cuda_launch_ntt_forward_batch((int16_t*)di,(int16_t*)doo,n,nullptr),"AWACS transform")!=0 ||
+          qs_cuda_copy_to_host(output+off,doo,nb)!=0) status=-1;
+        off+=n;
+    }
+    qs_cuda_release(di); qs_cuda_release(doo); return status;
+}
+int awacs_execute_product(const qs_poly_t *left,const qs_poly_t *right,qs_poly_t *output,
+    size_t count,qs_awacs_policy_t policy,qs_awacs_objective_t objective,size_t explicit_chunk,
+    qs_awacs_decision_t *decision)
+{
+    if(count==0 || !left || !right || !output || count>std::numeric_limits<size_t>::max()/polynomial_bytes) return -1;
+    int device=0; if(cudaGetDevice(&device)!=cudaSuccess) return -1;
+    qs_awacs_workload_t w{QS_AWACS_POLY_MULTIPLY,count,count,256,device,objective};
+    qs_awacs_configuration_t c{}; qs_awacs_decision_t d{};
+    if(qs_awacs_select_configuration(&w,policy,&c,&d)!=0) return -1;
+    if(explicit_chunk){if(explicit_chunk>count)return -1;c.batch_chunk_size=explicit_chunk;d.chunk_size=explicit_chunk;
+        std::snprintf(d.configuration_id,sizeof(d.configuration_id),"%s-c%zu",c.variant==QS_AWACS_SINGLE?"single-fixed128x256":"batch-fixed128x256",explicit_chunk);}
+    if(qs_awacs_validate_configuration(&w,&c)!=0)return -1;
+    if(decision)*decision=d;
+    if(count==1)return run_ntt_binary(left,right,output,true);
+    const size_t cap=c.batch_chunk_size,bytes=cap*polynomial_bytes; void *a=nullptr,*b=nullptr,*o=nullptr,*an=nullptr,*bn=nullptr;
+    if(qs_cuda_allocate(&a,bytes)||qs_cuda_allocate(&b,bytes)||qs_cuda_allocate(&o,bytes)||qs_cuda_allocate(&an,bytes)||qs_cuda_allocate(&bn,bytes)){
+        qs_cuda_release(a);qs_cuda_release(b);qs_cuda_release(o);qs_cuda_release(an);qs_cuda_release(bn);return -1;}
+    int status=0;
+    for(size_t off=0;off<count && status==0;){size_t n=count-off<cap?count-off:cap,nb=n*polynomial_bytes;
+        if(qs_cuda_copy_to_device(a,left+off,nb)!=0||qs_cuda_copy_to_device(b,right+off,nb)!=0||
+           qs_cuda_report(qs_cuda_launch_poly_mul_batch((int16_t*)a,(int16_t*)b,(int16_t*)o,
+             (int16_t*)an,(int16_t*)bn,(int16_t*)o,n,nullptr),"AWACS product")!=0||
+           qs_cuda_copy_to_host(output+off,o,nb)!=0)status=-1; off+=n;
+    }
+    qs_cuda_release(a);qs_cuda_release(b);qs_cuda_release(o);qs_cuda_release(an);qs_cuda_release(bn);return status;
+}
+}
+
+extern "C" int qs_cuda_awacs_forward(const qs_poly_t*i,qs_poly_t*o,size_t n,qs_awacs_policy_t p,qs_awacs_objective_t x,size_t c,qs_awacs_decision_t*d){return awacs_execute_transform(i,o,n,false,p,x,c,d);}
+extern "C" int qs_cuda_awacs_inverse(const qs_poly_t*i,qs_poly_t*o,size_t n,qs_awacs_policy_t p,qs_awacs_objective_t x,size_t c,qs_awacs_decision_t*d){return awacs_execute_transform(i,o,n,true,p,x,c,d);}
+extern "C" int qs_cuda_awacs_poly_mul(const qs_poly_t*a,const qs_poly_t*b,qs_poly_t*o,size_t n,qs_awacs_policy_t p,qs_awacs_objective_t x,size_t c,qs_awacs_decision_t*d){return awacs_execute_product(a,b,o,n,p,x,c,d);}
