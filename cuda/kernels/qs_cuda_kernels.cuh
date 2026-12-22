@@ -18,6 +18,12 @@ cudaError_t qs_cuda_launch_ntt_forward(const int16_t *input, int16_t *output,
                                        cudaStream_t stream);
 cudaError_t qs_cuda_launch_ntt_inverse(const int16_t *input, int16_t *output,
                                        cudaStream_t stream);
+cudaError_t qs_cuda_launch_ntt_forward_batch(const int16_t *input, int16_t *output,
+                                             std::size_t batch_count,
+                                             cudaStream_t stream);
+cudaError_t qs_cuda_launch_ntt_inverse_batch(const int16_t *input, int16_t *output,
+                                             std::size_t batch_count,
+                                             cudaStream_t stream);
 cudaError_t qs_cuda_launch_ntt_multiply(const int16_t *left, const int16_t *right,
                                        int16_t *output, cudaStream_t stream);
 cudaError_t qs_cuda_launch_poly_mul(const int16_t *left, const int16_t *right,

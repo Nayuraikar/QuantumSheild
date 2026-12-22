@@ -29,6 +29,11 @@ int qs_cuda_poly_sub(const qs_poly_t *left, const qs_poly_t *right,
                      qs_poly_t *output);
 int qs_cuda_ntt_forward(const qs_poly_t *input, qs_poly_t *output);
 int qs_cuda_ntt_inverse(const qs_poly_t *input, qs_poly_t *output);
+/* Batch APIs use contiguous arrays of batch_count qs_poly_t values. */
+int qs_cuda_ntt_forward_batch(const qs_poly_t *input, qs_poly_t *output,
+                              size_t batch_count);
+int qs_cuda_ntt_inverse_batch(const qs_poly_t *input, qs_poly_t *output,
+                              size_t batch_count);
 /* Multiply the 128 quadratic components of two NTT representations. */
 int qs_cuda_ntt_multiply(const qs_poly_t *left, const qs_poly_t *right,
                          qs_poly_t *output);

@@ -81,6 +81,40 @@ cleanup:
     return release_all(allocations, 2U, status);
 }
 
+int run_transform_batch(const qs_poly_t *input, qs_poly_t *output,
+                        std::size_t batch_count, bool inverse)
+{
+    if (batch_count == 0U) return 0;
+    if (input == nullptr || output == nullptr ||
+        batch_count > std::numeric_limits<std::size_t>::max() / polynomial_bytes ||
+        batch_count > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return -1;
+    }
+    const std::size_t bytes = batch_count * polynomial_bytes;
+    void *allocations[2] = {nullptr, nullptr};
+    int status = 0;
+    if (qs_cuda_allocate(&allocations[0], bytes) != 0 ||
+        qs_cuda_allocate(&allocations[1], bytes) != 0) {
+        status = -1;
+        goto cleanup;
+    }
+    if (qs_cuda_copy_to_device(allocations[0], input, bytes) != 0) {
+        status = -1;
+        goto cleanup;
+    }
+    status = qs_cuda_report(inverse
+        ? qs_cuda_launch_ntt_inverse_batch(static_cast<const int16_t *>(allocations[0]),
+                                           static_cast<int16_t *>(allocations[1]),
+                                           batch_count, nullptr)
+        : qs_cuda_launch_ntt_forward_batch(static_cast<const int16_t *>(allocations[0]),
+                                           static_cast<int16_t *>(allocations[1]),
+                                           batch_count, nullptr),
+        inverse ? "batched inverse NTT launch" : "batched forward NTT launch");
+    if (status == 0) status = qs_cuda_copy_to_host(output, allocations[1], bytes);
+cleanup:
+    return release_all(allocations, 2U, status);
+}
+
 int run_ntt_binary(const qs_poly_t *left, const qs_poly_t *right,
                    qs_poly_t *output, bool complete_polynomial_product)
 {
@@ -223,6 +257,18 @@ extern "C" int qs_cuda_ntt_forward(const qs_poly_t *input, qs_poly_t *output)
 extern "C" int qs_cuda_ntt_inverse(const qs_poly_t *input, qs_poly_t *output)
 {
     return run_transform(input, output, true);
+}
+
+extern "C" int qs_cuda_ntt_forward_batch(const qs_poly_t *input, qs_poly_t *output,
+                                          size_t batch_count)
+{
+    return run_transform_batch(input, output, batch_count, false);
+}
+
+extern "C" int qs_cuda_ntt_inverse_batch(const qs_poly_t *input, qs_poly_t *output,
+                                          size_t batch_count)
+{
+    return run_transform_batch(input, output, batch_count, true);
 }
 
 extern "C" int qs_cuda_ntt_multiply(const qs_poly_t *left, const qs_poly_t *right,
