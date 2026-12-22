@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(QuantumShield VERSION 0.1.0 LANGUAGES C)
+project(QuantumShield VERSION 0.1.0 LANGUAGES C CXX)
 
 if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -9,6 +9,10 @@ include(CTest)
 option(QS_ENABLE_CUDA "Build CUDA components when a CUDA compiler is available" ON)
 option(QS_ENABLE_OPENMP "Build OpenMP matrix-vector workload when OpenMP is available" ON)
 option(QS_ENABLE_MPI "Build MPI matrix-vector workload when MPI is available" ON)
+option(QS_ENABLE_STAGE1 "Build Stage 1 NTT mapping study" ON)
+option(QS_ENABLE_STAGE2 "Build Stage 2 reduction study" ON)
+option(QS_ENABLE_STAGE3 "Build Stage 3 matrix generation study" ON)
+option(QS_ENABLE_STAGE4 "Build Stage 4 study benchmark" ON)
 set(QS_CUDA_ARCHITECTURES "" CACHE STRING
     "CUDA architectures for QuantumShield targets (empty uses the detected toolchain default)")
 
@@ -221,7 +225,124 @@ if(QS_ENABLE_CUDA)
         )
         set_property(TARGET qs_matvec_benchmark PROPERTY
             CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}")
+
+        if(QS_ENABLE_STAGE2)
+            add_library(quantumshield_stage2_cuda STATIC cuda/stage2/reduction_study.cu)
+            target_include_directories(quantumshield_stage2_cuda
+                PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+                PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage2)
+            set_target_properties(quantumshield_stage2_cuda PROPERTIES
+                CUDA_STANDARD 14 CUDA_STANDARD_REQUIRED YES
+                CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}")
+            if(BUILD_TESTING)
+                add_executable(test_stage2_cuda tests/test_stage2_cuda.cu)
+                target_link_libraries(test_stage2_cuda PRIVATE quantumshield_stage2_cuda quantumshield_cpu CUDA::cudart)
+                set_target_properties(test_stage2_cuda PROPERTIES
+                    CUDA_STANDARD 14 CUDA_STANDARD_REQUIRED YES
+                    CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}")
+                add_test(NAME stage2_cuda_reductions COMMAND test_stage2_cuda)
+                set_tests_properties(stage2_cuda_reductions PROPERTIES SKIP_RETURN_CODE 77)
+            endif()
+        endif()
+
+        if(QS_ENABLE_STAGE1)
+            add_library(quantumshield_stage1_cuda STATIC cuda/stage1/ntt_mappings.cu)
+            target_include_directories(quantumshield_stage1_cuda
+                PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+                PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage1 ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage2)
+            target_link_libraries(quantumshield_stage1_cuda PUBLIC quantumshield_cpu)
+            set_target_properties(quantumshield_stage1_cuda PROPERTIES
+                CUDA_STANDARD 14 CUDA_STANDARD_REQUIRED YES
+                CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}")
+            if(BUILD_TESTING)
+                add_executable(test_stage1_cuda tests/test_stage1_cuda.cu)
+                target_link_libraries(test_stage1_cuda PRIVATE quantumshield_stage1_cuda quantumshield_cpu CUDA::cudart)
+                set_target_properties(test_stage1_cuda PROPERTIES
+                    CUDA_STANDARD 14 CUDA_STANDARD_REQUIRED YES
+                    CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}")
+                add_test(NAME stage1_cuda_mappings COMMAND test_stage1_cuda)
+                set_tests_properties(stage1_cuda_mappings PROPERTIES SKIP_RETURN_CODE 77)
+            endif()
+        endif()
+
+        if(QS_ENABLE_STAGE3)
+            add_library(quantumshield_stage3_cuda STATIC cuda/stage3/sample_ntt.cu)
+            target_include_directories(quantumshield_stage3_cuda
+                PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+                PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage3 ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage1 ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage2)
+            target_link_libraries(quantumshield_stage3_cuda PUBLIC quantumshield_stage3_cpu quantumshield_cpu)
+            set_target_properties(quantumshield_stage3_cuda PROPERTIES
+                CUDA_STANDARD 14 CUDA_STANDARD_REQUIRED YES
+                CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}")
+            if(BUILD_TESTING)
+                add_executable(test_stage3_cuda tests/test_stage3_cuda.cu)
+                target_link_libraries(test_stage3_cuda PRIVATE quantumshield_stage3_cuda quantumshield_stage3_cpu quantumshield_cpu CUDA::cudart)
+                set_target_properties(test_stage3_cuda PROPERTIES
+                    CUDA_STANDARD 14 CUDA_STANDARD_REQUIRED YES
+                    CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}")
+                add_test(NAME stage3_cuda_matrix_gen COMMAND test_stage3_cuda)
+                set_tests_properties(stage3_cuda_matrix_gen PROPERTIES SKIP_RETURN_CODE 77)
+            endif()
+        endif()
+
+        if(QS_ENABLE_STAGE4 AND QS_ENABLE_STAGE1 AND QS_ENABLE_STAGE2 AND QS_ENABLE_STAGE3)
+            add_executable(qs_study_benchmark
+                benchmarks/study_benchmark.c
+                cuda/stage4/study_gpu_info.cu)
+            target_link_libraries(qs_study_benchmark PRIVATE
+                quantumshield_cpu
+                quantumshield_cuda
+                quantumshield_stage1_cuda
+                quantumshield_stage2_cuda
+                quantumshield_stage3_cuda
+                quantumshield_stage3_cpu
+                CUDA::cudart
+                m)
+            target_compile_definitions(qs_study_benchmark PRIVATE
+                QS_SOURCE_REVISION="${QS_SOURCE_REVISION}"
+                QS_SOURCE_DIRTY="${QS_SOURCE_DIRTY}"
+                QS_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+                QS_COMPILER="${CMAKE_C_COMPILER_ID}-${CMAKE_C_COMPILER_VERSION}")
+            set_target_properties(qs_study_benchmark PROPERTIES
+                CUDA_STANDARD 14 CUDA_STANDARD_REQUIRED YES
+                CUDA_ARCHITECTURES "${QS_EFFECTIVE_CUDA_ARCHITECTURES}")
+        endif()
     else()
         message(STATUS "CUDA compiler not found; building CPU components only")
+    endif()
+endif()
+
+if(QS_ENABLE_STAGE3)
+    add_library(quantumshield_stage3_cpu STATIC
+        src/symmetric/qs_shake128.c
+        src/sampling/qs_sample_ntt.c)
+    target_include_directories(quantumshield_stage3_cpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(quantumshield_stage3_cpu PUBLIC quantumshield_cpu)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(quantumshield_stage3_cpu PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+endif()
+
+if(BUILD_TESTING)
+    if(QS_ENABLE_STAGE2)
+        add_executable(test_stage2_host tests/test_stage2_host.cpp)
+        target_include_directories(test_stage2_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage2)
+        target_link_libraries(test_stage2_host PRIVATE quantumshield_cpu)
+        set_target_properties(test_stage2_host PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES)
+        add_test(NAME stage2_host_reductions COMMAND test_stage2_host)
+    endif()
+    if(QS_ENABLE_STAGE1)
+        add_executable(test_stage1_host tests/test_stage1_host.cpp)
+        target_include_directories(test_stage1_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage1 ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage2)
+        target_link_libraries(test_stage1_host PRIVATE quantumshield_cpu)
+        set_target_properties(test_stage1_host PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES)
+        add_test(NAME stage1_host_mappings COMMAND test_stage1_host)
+    endif()
+    if(QS_ENABLE_STAGE3)
+        add_executable(test_stage3_host tests/test_stage3_host.cpp)
+        target_include_directories(test_stage3_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage3 ${CMAKE_CURRENT_SOURCE_DIR}/cuda/stage2)
+        target_link_libraries(test_stage3_host PRIVATE quantumshield_stage3_cpu quantumshield_cpu)
+        set_target_properties(test_stage3_host PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES)
+        add_test(NAME stage3_host_matrix_gen COMMAND test_stage3_host)
     endif()
 endif()
