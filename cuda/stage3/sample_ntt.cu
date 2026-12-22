@@ -227,7 +227,8 @@ struct Stage3Workspace {
     uint8_t *d_rhos = nullptr;
     int16_t *d_a = nullptr, *d_s = nullptr, *d_e = nullptr;
     int16_t *d_s_ntt = nullptr, *d_e_ntt = nullptr, *d_out = nullptr;
-    std::size_t rho_cap = 0, a_cap = 0, se_cap = 0;
+    std::size_t rho_cap = 0, a_cap = 0;
+    std::size_t s_cap = 0, e_cap = 0, s_ntt_cap = 0, e_ntt_cap = 0, out_cap = 0;
     std::unique_ptr<uint8_t[]> h_rhos;
     std::unique_ptr<qs_poly_t[]> h_s, h_e, h_out;
     std::size_t h_key_cap = 0, h_row_cap = 0;
@@ -235,6 +236,13 @@ struct Stage3Workspace {
 };
 
 Stage3Workspace g_s3ws;
+
+int check_s3_cuda(cudaError_t err, const char *what)
+{
+    if (err == cudaSuccess) return 0;
+    std::fprintf(stderr, "Stage3 CUDA error (%s): %s\n", what, cudaGetErrorString(err));
+    return -1;
+}
 
 int ensure_s3_buf(void **ptr, std::size_t *cap, std::size_t bytes)
 {
@@ -244,7 +252,7 @@ int ensure_s3_buf(void **ptr, std::size_t *cap, std::size_t bytes)
         *ptr = nullptr;
         *cap = 0;
     }
-    if (cudaMalloc(ptr, bytes) != cudaSuccess) return -1;
+    if (check_s3_cuda(cudaMalloc(ptr, bytes), "cudaMalloc") != 0) return -1;
     *cap = bytes;
     return 0;
 }
@@ -337,18 +345,14 @@ extern "C" int qs_cuda_matvec_ntt_domain(const qs_matvec_ntt_domain_key_t *keys,
     }
 
     if (ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_rhos), &g_s3ws.rho_cap, rho_bytes) != 0 ||
-        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_a), &g_s3ws.a_cap, a_bytes) != 0) {
+        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_a), &g_s3ws.a_cap, a_bytes) != 0 ||
+        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_s), &g_s3ws.s_cap, se_bytes) != 0 ||
+        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_e), &g_s3ws.e_cap, se_bytes) != 0 ||
+        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_s_ntt), &g_s3ws.s_ntt_cap, se_bytes) != 0 ||
+        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_e_ntt), &g_s3ws.e_ntt_cap, se_bytes) != 0 ||
+        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_out), &g_s3ws.out_cap, se_bytes) != 0) {
         return -1;
     }
-    std::size_t se1 = g_s3ws.se_cap, se2 = g_s3ws.se_cap, se3 = g_s3ws.se_cap, se4 = g_s3ws.se_cap, se5 = g_s3ws.se_cap;
-    if (ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_s), &se1, se_bytes) != 0 ||
-        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_e), &se2, se_bytes) != 0 ||
-        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_s_ntt), &se3, se_bytes) != 0 ||
-        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_e_ntt), &se4, se_bytes) != 0 ||
-        ensure_s3_buf(reinterpret_cast<void **>(&g_s3ws.d_out), &se5, se_bytes) != 0) {
-        return -1;
-    }
-    g_s3ws.se_cap = se1;
 
     if ((!g_s3ws.ev0 && cudaEventCreate(&g_s3ws.ev0) != cudaSuccess) ||
         (!g_s3ws.ev1 && cudaEventCreate(&g_s3ws.ev1) != cudaSuccess) ||
@@ -394,9 +398,9 @@ extern "C" int qs_cuda_matvec_ntt_domain(const qs_matvec_ntt_domain_key_t *keys,
         return -1;
     }
 
-    if (cudaGetLastError() != cudaSuccess ||
-        cudaEventRecord(g_s3ws.ev2) != cudaSuccess ||
-        cudaEventSynchronize(g_s3ws.ev2) != cudaSuccess) {
+    if (check_s3_cuda(cudaGetLastError(), "stage3 kernel launch") != 0 ||
+        check_s3_cuda(cudaEventRecord(g_s3ws.ev2), "stage3 eventRecord ev2") != 0 ||
+        check_s3_cuda(cudaEventSynchronize(g_s3ws.ev2), "stage3 sync") != 0) {
         return -1;
     }
 

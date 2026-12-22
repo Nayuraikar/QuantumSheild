@@ -185,14 +185,22 @@ struct Stage1Workspace {
     std::size_t packed_capacity = 0, compact_capacity = 0;
     int16_t *upload = nullptr, *left_ntt = nullptr, *right_ntt = nullptr;
     int16_t *product_ntt = nullptr, *products = nullptr, *acc = nullptr;
-    std::size_t upload_cap = 0, prod_cap = 0, row_cap = 0;
+    std::size_t upload_cap = 0, left_cap = 0, right_cap = 0;
+    std::size_t prod_ntt_cap = 0, prods_cap = 0, row_cap = 0;
     qs_matvec_key_t *d_keys = nullptr;
     qs_matvec_result_t *d_results = nullptr;
-    std::size_t key_cap = 0;
+    std::size_t key_cap = 0, res_cap = 0;
     cudaEvent_t start = nullptr, stop = nullptr;
 };
 
 Stage1Workspace g_ws;
+
+int check_cuda(cudaError_t err, const char *what)
+{
+    if (err == cudaSuccess) return 0;
+    std::fprintf(stderr, "Stage1 CUDA error (%s): %s\n", what, cudaGetErrorString(err));
+    return -1;
+}
 
 int ensure_buf(void **ptr, std::size_t *cap, std::size_t bytes)
 {
@@ -202,7 +210,7 @@ int ensure_buf(void **ptr, std::size_t *cap, std::size_t bytes)
         *ptr = nullptr;
         *cap = 0;
     }
-    if (cudaMalloc(ptr, bytes) != cudaSuccess) return -1;
+    if (check_cuda(cudaMalloc(ptr, bytes), "cudaMalloc") != 0) return -1;
     *cap = bytes;
     return 0;
 }
@@ -301,32 +309,29 @@ extern "C" int qs_cuda_matvec_mapping(const qs_matvec_key_t *keys, size_t key_co
     if (mapping == QS_MAP_PER_KEY) {
         const std::size_t kbytes = key_count * sizeof(qs_matvec_key_t);
         const std::size_t rbytes = key_count * sizeof(qs_matvec_result_t);
-        if (ensure_buf(reinterpret_cast<void **>(&g_ws.d_keys), &g_ws.key_cap, kbytes) != 0) return -1;
-        /* Keep d_results sized with key_cap */
-        std::size_t rcap = g_ws.key_cap;
-        if (g_ws.d_results == nullptr || rcap < rbytes) {
-            if (g_ws.d_results) cudaFree(g_ws.d_results);
-            if (cudaMalloc(&g_ws.d_results, rbytes) != cudaSuccess) return -1;
+        if (ensure_buf(reinterpret_cast<void **>(&g_ws.d_keys), &g_ws.key_cap, kbytes) != 0 ||
+            ensure_buf(reinterpret_cast<void **>(&g_ws.d_results), &g_ws.res_cap, rbytes) != 0) {
+            return -1;
         }
 
         const auto h2d_start = std::chrono::steady_clock::now();
-        if (cudaMemcpy(g_ws.d_keys, keys, kbytes, cudaMemcpyHostToDevice) != cudaSuccess) return -1;
+        if (check_cuda(cudaMemcpy(g_ws.d_keys, keys, kbytes, cudaMemcpyHostToDevice), "per_key H2D") != 0) return -1;
         const auto h2d_stop = std::chrono::steady_clock::now();
 
         const unsigned int threads = 64U;
         const unsigned int blocks = static_cast<unsigned int>((key_count + threads - 1U) / threads);
-        if (cudaEventRecord(g_ws.start) != cudaSuccess) return -1;
+        if (check_cuda(cudaEventRecord(g_ws.start), "per_key eventRecord start") != 0) return -1;
         matvec_per_key_kernel<<<blocks, threads>>>(g_ws.d_keys, g_ws.d_results, key_count, reduction);
-        if (cudaGetLastError() != cudaSuccess ||
-            cudaEventRecord(g_ws.stop) != cudaSuccess ||
-            cudaEventSynchronize(g_ws.stop) != cudaSuccess) {
+        if (check_cuda(cudaGetLastError(), "per_key launch") != 0 ||
+            check_cuda(cudaEventRecord(g_ws.stop), "per_key eventRecord stop") != 0 ||
+            check_cuda(cudaEventSynchronize(g_ws.stop), "per_key sync") != 0) {
             return -1;
         }
         float compute_ms = 0.0F;
-        if (cudaEventElapsedTime(&compute_ms, g_ws.start, g_ws.stop) != cudaSuccess) return -1;
+        if (check_cuda(cudaEventElapsedTime(&compute_ms, g_ws.start, g_ws.stop), "per_key elapsed") != 0) return -1;
 
         const auto d2h_start = std::chrono::steady_clock::now();
-        if (cudaMemcpy(results, g_ws.d_results, rbytes, cudaMemcpyDeviceToHost) != cudaSuccess) return -1;
+        if (check_cuda(cudaMemcpy(results, g_ws.d_results, rbytes, cudaMemcpyDeviceToHost), "per_key D2H") != 0) return -1;
         const auto d2h_stop = std::chrono::steady_clock::now();
 
         if (timing) {
@@ -380,19 +385,17 @@ extern "C" int qs_cuda_matvec_mapping(const qs_matvec_key_t *keys, size_t key_co
         }
     }
 
-    if (ensure_buf(reinterpret_cast<void **>(&g_ws.upload), &g_ws.upload_cap, upload_bytes) != 0) return -1;
-    std::size_t p1 = g_ws.prod_cap, p2 = g_ws.prod_cap, p3 = g_ws.prod_cap, p4 = g_ws.prod_cap;
-    if (ensure_buf(reinterpret_cast<void **>(&g_ws.left_ntt), &p1, prod_bytes) != 0 ||
-        ensure_buf(reinterpret_cast<void **>(&g_ws.right_ntt), &p2, prod_bytes) != 0 ||
-        ensure_buf(reinterpret_cast<void **>(&g_ws.product_ntt), &p3, prod_bytes) != 0 ||
-        ensure_buf(reinterpret_cast<void **>(&g_ws.products), &p4, prod_bytes) != 0 ||
+    if (ensure_buf(reinterpret_cast<void **>(&g_ws.upload), &g_ws.upload_cap, upload_bytes) != 0 ||
+        ensure_buf(reinterpret_cast<void **>(&g_ws.left_ntt), &g_ws.left_cap, prod_bytes) != 0 ||
+        ensure_buf(reinterpret_cast<void **>(&g_ws.right_ntt), &g_ws.right_cap, prod_bytes) != 0 ||
+        ensure_buf(reinterpret_cast<void **>(&g_ws.product_ntt), &g_ws.prod_ntt_cap, prod_bytes) != 0 ||
+        ensure_buf(reinterpret_cast<void **>(&g_ws.products), &g_ws.prods_cap, prod_bytes) != 0 ||
         ensure_buf(reinterpret_cast<void **>(&g_ws.acc), &g_ws.row_cap, row_bytes) != 0) {
         return -1;
     }
-    g_ws.prod_cap = p1;
 
     const auto h2d_start = std::chrono::steady_clock::now();
-    if (cudaMemcpy(g_ws.upload, g_ws.packed.get(), upload_bytes, cudaMemcpyHostToDevice) != cudaSuccess) {
+    if (check_cuda(cudaMemcpy(g_ws.upload, g_ws.packed.get(), upload_bytes, cudaMemcpyHostToDevice), "matvec H2D") != 0) {
         return -1;
     }
     const auto h2d_stop = std::chrono::steady_clock::now();
@@ -427,16 +430,16 @@ extern "C" int qs_cuda_matvec_mapping(const qs_matvec_key_t *keys, size_t key_co
         return -1;
     }
 
-    if (cudaGetLastError() != cudaSuccess ||
-        cudaEventRecord(g_ws.stop) != cudaSuccess ||
-        cudaEventSynchronize(g_ws.stop) != cudaSuccess) {
+    if (check_cuda(cudaGetLastError(), "matvec kernel launch") != 0 ||
+        check_cuda(cudaEventRecord(g_ws.stop), "matvec eventRecord stop") != 0 ||
+        check_cuda(cudaEventSynchronize(g_ws.stop), "matvec sync") != 0) {
         return -1;
     }
     float compute_ms = 0.0F;
-    if (cudaEventElapsedTime(&compute_ms, g_ws.start, g_ws.stop) != cudaSuccess) return -1;
+    if (check_cuda(cudaEventElapsedTime(&compute_ms, g_ws.start, g_ws.stop), "matvec elapsed") != 0) return -1;
 
     const auto d2h_start = std::chrono::steady_clock::now();
-    if (cudaMemcpy(g_ws.compact.get(), g_ws.acc, row_bytes, cudaMemcpyDeviceToHost) != cudaSuccess) {
+    if (check_cuda(cudaMemcpy(g_ws.compact.get(), g_ws.acc, row_bytes, cudaMemcpyDeviceToHost), "matvec D2H") != 0) {
         return -1;
     }
     const auto d2h_stop = std::chrono::steady_clock::now();

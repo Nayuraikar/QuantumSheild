@@ -74,12 +74,19 @@ static void summarize(const double *samples, int n, double *median, double *p95)
 }
 
 static int results_equal(const qs_matvec_result_t *a, const qs_matvec_result_t *b,
-                         size_t key_count, int k)
+                         size_t key_count, int k,
+                         size_t *bad_key, int *bad_row, int *bad_coeff,
+                         int *exp_val, int *got_val)
 {
     for (size_t key = 0; key < key_count; ++key) {
         for (int row = 0; row < k; ++row) {
             for (int c = 0; c < 256; ++c) {
                 if (a[key].value[row].coefficients[c] != b[key].value[row].coefficients[c]) {
+                    if (bad_key) *bad_key = key;
+                    if (bad_row) *bad_row = row;
+                    if (bad_coeff) *bad_coeff = c;
+                    if (exp_val) *exp_val = a[key].value[row].coefficients[c];
+                    if (got_val) *got_val = b[key].value[row].coefficients[c];
                     return 0;
                 }
             }
@@ -282,23 +289,30 @@ int main(int argc, char **argv)
                         if (opt.reduction != -1 && opt.reduction != r) continue;
                         if (m == 3 && r != 0) continue; /* Baseline only has mod_q */
 
-                        int ok = 1;
+                        int rc = 0;
                         if (m == 3) {
                             qs_cuda_matvec_timing_t t;
-                            if (qs_cuda_matvec_ntt(keys, key_count, got, &t) != 0 ||
-                                !results_equal(ref, got, key_count, k)) {
-                                ok = 0;
-                            }
+                            rc = qs_cuda_matvec_ntt(keys, key_count, got, &t);
                         } else {
                             qs_stage1_timing_t t;
-                            if (qs_cuda_matvec_mapping(keys, key_count, got,
-                                    (qs_mapping_mode_t)m, (qs_reduction_mode_t)r, &t) != 0 ||
-                                !results_equal(ref, got, key_count, k)) {
-                                ok = 0;
-                            }
+                            rc = qs_cuda_matvec_mapping(keys, key_count, got,
+                                    (qs_mapping_mode_t)m, (qs_reduction_mode_t)r, &t);
                         }
 
-                        if (!ok) {
+                        if (rc != 0) {
+                            fprintf(stderr, "ERROR matvec_std %s %s k=%d keys=%zu: CUDA/runtime returned %d\n",
+                                    map_name(m), red_name(r), k, key_count, rc);
+                            write_csv_row(csv, "matvec_std", map_name(m), red_name(r), k, key_count,
+                                          "end_to_end", "cuda_error", 0.0, 0.0, warmups, repeats,
+                                          cpu_model, cores, gpu_model, cc_maj, cc_min, rt_ver, drv_ver);
+                            fflush(csv);
+                            continue;
+                        }
+                        size_t bk = 0;
+                        int br = 0, bc = 0, ev = 0, gv = 0;
+                        if (!results_equal(ref, got, key_count, k, &bk, &br, &bc, &ev, &gv)) {
+                            fprintf(stderr, "MISMATCH matvec_std %s %s k=%d keys=%zu: key=%zu row=%d coeff=%d exp=%d got=%d\n",
+                                    map_name(m), red_name(r), k, key_count, bk, br, bc, ev, gv);
                             write_csv_row(csv, "matvec_std", map_name(m), red_name(r), k, key_count,
                                           "end_to_end", "mismatch", 0.0, 0.0, warmups, repeats,
                                           cpu_model, cores, gpu_model, cc_maj, cc_min, rt_ver, drv_ver);
@@ -384,9 +398,22 @@ int main(int argc, char **argv)
                         if (opt.reduction != -1 && opt.reduction != r) continue;
 
                         qs_stage3_timing_t t;
-                        if (qs_cuda_matvec_ntt_domain(keys, key_count, got,
-                                (qs_mapping_mode_t)m, (qs_reduction_mode_t)r, &t) != 0 ||
-                            !results_equal(ref, got, key_count, k)) {
+                        const int rc = qs_cuda_matvec_ntt_domain(keys, key_count, got,
+                                (qs_mapping_mode_t)m, (qs_reduction_mode_t)r, &t);
+                        if (rc != 0) {
+                            fprintf(stderr, "ERROR ntt_domain_gen %s %s k=%d keys=%zu: CUDA/runtime returned %d\n",
+                                    map_name(m), red_name(r), k, key_count, rc);
+                            write_csv_row(csv, "ntt_domain_gen", map_name(m), red_name(r), k, key_count,
+                                          "end_to_end", "cuda_error", 0.0, 0.0, warmups, repeats,
+                                          cpu_model, cores, gpu_model, cc_maj, cc_min, rt_ver, drv_ver);
+                            fflush(csv);
+                            continue;
+                        }
+                        size_t bk = 0;
+                        int br = 0, bc = 0, ev = 0, gv = 0;
+                        if (!results_equal(ref, got, key_count, k, &bk, &br, &bc, &ev, &gv)) {
+                            fprintf(stderr, "MISMATCH ntt_domain_gen %s %s k=%d keys=%zu: key=%zu row=%d coeff=%d exp=%d got=%d\n",
+                                    map_name(m), red_name(r), k, key_count, bk, br, bc, ev, gv);
                             write_csv_row(csv, "ntt_domain_gen", map_name(m), red_name(r), k, key_count,
                                           "end_to_end", "mismatch", 0.0, 0.0, warmups, repeats,
                                           cpu_model, cores, gpu_model, cc_maj, cc_min, rt_ver, drv_ver);
