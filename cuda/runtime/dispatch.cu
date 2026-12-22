@@ -345,7 +345,8 @@ int awacs_execute_transform(const qs_poly_t *input, qs_poly_t *output, size_t co
         count,count,256,device,objective}; qs_awacs_configuration_t c{}; qs_awacs_decision_t d{};
     if(qs_awacs_select_configuration(&w,policy,&c,&d)!=0) return -1;
     if(explicit_chunk){ if(explicit_chunk>count) return -1; c.batch_chunk_size=explicit_chunk; d.chunk_size=explicit_chunk;
-        if (!format_awacs_decision_id(d.configuration_id, sizeof(d.configuration_id), c.variant, explicit_chunk)) return -1; }
+        if (!format_awacs_decision_id(c.configuration_id, sizeof(c.configuration_id), c.variant, explicit_chunk) ||
+            !format_awacs_decision_id(d.configuration_id, sizeof(d.configuration_id), c.variant, explicit_chunk)) return -1; }
     if(qs_awacs_validate_configuration(&w,&c)!=0) return -1;
     if(decision)*decision=d;
     if(count==1) return inverse?run_transform(input,output,true):run_transform(input,output,false);
@@ -371,7 +372,8 @@ int awacs_execute_product(const qs_poly_t *left,const qs_poly_t *right,qs_poly_t
     qs_awacs_configuration_t c{}; qs_awacs_decision_t d{};
     if(qs_awacs_select_configuration(&w,policy,&c,&d)!=0) return -1;
     if(explicit_chunk){if(explicit_chunk>count)return -1;c.batch_chunk_size=explicit_chunk;d.chunk_size=explicit_chunk;
-        if (!format_awacs_decision_id(d.configuration_id, sizeof(d.configuration_id), c.variant, explicit_chunk)) return -1;}
+        if (!format_awacs_decision_id(c.configuration_id, sizeof(c.configuration_id), c.variant, explicit_chunk) ||
+            !format_awacs_decision_id(d.configuration_id, sizeof(d.configuration_id), c.variant, explicit_chunk)) return -1;}
     if(qs_awacs_validate_configuration(&w,&c)!=0)return -1;
     if(decision)*decision=d;
     if(count==1)return run_ntt_binary(left,right,output,true);
