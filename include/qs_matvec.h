@@ -30,6 +30,12 @@ int qs_matvec_ntt(const qs_matvec_key_t *keys, size_t key_count,
                   qs_matvec_result_t *results);
 int qs_matvec_schoolbook(const qs_matvec_key_t *keys, size_t key_count,
                          qs_matvec_result_t *results);
+#ifdef QS_HAVE_OPENACC
+int qs_matvec_openacc_available(void);
+int qs_matvec_openacc(const qs_matvec_key_t *keys, size_t key_count,
+                      qs_matvec_result_t *results, double *compute_ms,
+                      double *transfer_ms, double *total_ms);
+#endif
 #ifdef QS_HAVE_OPENMP
 int qs_matvec_ntt_openmp(const qs_matvec_key_t *keys, size_t key_count,
                          qs_matvec_result_t *results, int thread_count);

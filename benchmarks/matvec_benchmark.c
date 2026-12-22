@@ -237,6 +237,28 @@ static int write_cuda_unavailable(FILE *file, int k, size_t key_count,
 }
 #endif
 
+#ifdef QS_HAVE_OPENACC
+static int benchmark_openacc(FILE *file,int k,size_t n,const qs_matvec_key_t *keys,
+ const qs_matvec_result_t *reference,qs_matvec_result_t *out,const char *model,long cores) {
+ double comp[REPEATS],transfer[REPEATS],total[REPEATS];
+ for(int it=0;it<WARMUPS+REPEATS;it++) { double c=0,x=0,t=0;
+  if(qs_matvec_openacc(keys,n,out,&c,&x,&t)!=0) goto failed;
+  if(it>=WARMUPS){int s=it-WARMUPS;comp[s]=c/1000.;transfer[s]=x/1000.;total[s]=t/1000.;if(!results_equal(reference,out,n,k))goto incorrect;}
+ }
+ return write_samples(file,"openacc_ntt","compute",k,n,1,comp,model,cores) ||
+        write_samples(file,"openacc_ntt","transfer",k,n,1,transfer,model,cores) ||
+        write_samples(file,"openacc_ntt","end_to_end",k,n,1,total,model,cores);
+incorrect:
+ (void)write_status(file,"openacc_ntt","compute",k,n,1,"correctness_failed",model,cores);
+ (void)write_status(file,"openacc_ntt","transfer",k,n,1,"correctness_failed",model,cores);
+ (void)write_status(file,"openacc_ntt","end_to_end",k,n,1,"correctness_failed",model,cores); return -1;
+failed:
+ (void)write_status(file,"openacc_ntt","compute",k,n,1,"openacc_execution_failed",model,cores);
+ (void)write_status(file,"openacc_ntt","transfer",k,n,1,"openacc_execution_failed",model,cores);
+ (void)write_status(file,"openacc_ntt","end_to_end",k,n,1,"openacc_execution_failed",model,cores); return -1;
+}
+#endif
+
 #ifdef QS_HAVE_MPI
 static int benchmark_mpi_method(FILE *file, int rank, int k, size_t key_count,
                                uint64_t seed,
@@ -485,6 +507,16 @@ int main(int argc, char **argv)
                     }
                 }
                 free(gpu);
+#endif
+#ifdef QS_HAVE_OPENACC
+                qs_matvec_result_t *acc=(qs_matvec_result_t*)malloc(key_count*sizeof(*acc));
+                if(acc==NULL||!qs_matvec_openacc_available()) {
+                    const char *s=acc==NULL?"host_memory_unavailable":"openacc_device_unavailable";
+                    const char *m[]={"compute","transfer","end_to_end"};
+                    for(size_t z=0;z<3;z++)(void)write_status(file,"openacc_ntt",m[z],k,key_count,1,s,cpu_model,logical_cores);
+                    overall_status=1;
+                } else if(benchmark_openacc(file,k,key_count,keys,serial,acc,cpu_model,logical_cores)!=0) overall_status=1;
+                free(acc);
 #endif
             }
 #ifdef QS_HAVE_MPI

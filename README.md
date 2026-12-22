@@ -70,3 +70,27 @@ An initial opt-in AWACS host selector is available in CUDA builds through `qs_aw
 ## Specification
 
 FIPS 203 is the authoritative algorithm source: [NIST FIPS 203](https://doi.org/10.6028/NIST.FIPS.203). Implementations must follow the standard exactly. The code here is an incomplete research prototype and must not be used to protect real data.
+# OpenACC matrix-vector benchmark (Kaggle T4 / GCC 13)
+
+OpenACC is optional and off by default. On a Kaggle GPU notebook, install the
+GCC 13 NVPTX offload compiler and configure with that compiler selected:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y gcc-13 g++-13 gcc-13-offload-nvptx
+cmake -S . -B build-openacc -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=gcc-13 -DQS_ENABLE_OPENACC=ON \
+  -DQS_ENABLE_CUDA=OFF -DQS_ENABLE_MPI=OFF -DQS_ENABLE_OPENMP=OFF
+cmake --build build-openacc --target test_matvec_openacc qs_matvec_benchmark -j2
+ctest --test-dir build-openacc --output-on-failure -R matrix_vector_openacc_device
+./build-openacc/qs_matvec_benchmark --output matvec_observations.csv
+```
+
+The test checks the OpenACC device from inside a compute region and fails when
+the region executes on the host. It then compares all output coefficients
+against serial C for k=2, 3, and 4 at 1, 16, 17, 256, and 1024 keys. The
+benchmark uses 1, 16, 64, 256, 1024, and 4096 keys for every method, with five
+warm-ups and 30 measured repetitions. It writes `compute`,
+`transfer` (host to device plus device to host), and `end_to_end` rows to the
+same CSV schema as the other methods. OpenACC timings are not available on
+machines without a working NVPTX device compiler and GPU.
