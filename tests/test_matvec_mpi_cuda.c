@@ -21,7 +21,13 @@ int main(int argc,char **argv) {
   MPI_Bcast(&failed,1,MPI_INT,0,MPI_COMM_WORLD);
   double total=0,compute=0,communication=0;
   if(!failed&&qs_matvec_ntt_mpi_cuda(k,n,UINT64_C(0x514d4154564543)^n^(uint64_t)k,actual,&total,&compute,&communication)!=0)failed=1;
-  if(!failed&&rank==0)for(size_t i=0;i<n;i++)for(int row=0;row<k;row++)for(int c=0;c<256;c++)if(expected[i].value[row].coefficients[c]!=actual[i].value[row].coefficients[c])failed=1;
+  if(!failed&&rank==0) {
+   for(size_t i=0;i<n&&!failed;i++)for(int row=0;row<k&&!failed;row++)for(int c=0;c<256;c++)
+    if(expected[i].value[row].coefficients[c]!=actual[i].value[row].coefficients[c]) {
+     fprintf(stderr,"MPI+CUDA mismatch rank %d k=%d key=%zu row=%d coefficient=%d\n",rank,k,i,row,c);
+     failed=1;break;
+    }
+  }
   MPI_Bcast(&failed,1,MPI_INT,0,MPI_COMM_WORLD);free(expected);free(actual);if(failed)break;
  }
  if(rank==0&&!failed)printf("MPI+CUDA matches serial C for k=2,3,4 with %d ranks and uneven key counts\n",ranks);
