@@ -1,4 +1,4 @@
-#include "modular.cuh"
+#include "../math/modular.cuh"
 #include "kernels/qs_cuda_kernels.cuh"
 
 #include <cstdint>
