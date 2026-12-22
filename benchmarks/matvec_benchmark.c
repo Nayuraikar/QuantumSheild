@@ -4,6 +4,9 @@
 #ifdef QS_HAVE_CUDA
 #include "qs_cuda.h"
 #endif
+#ifdef QS_HAVE_MPI
+#include <mpi.h>
+#endif
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -36,6 +39,7 @@
 #endif
 
 enum { WARMUPS = 5, REPEATS = 30 };
+static int benchmark_ranks = 1;
 static const size_t key_counts[] = {1U, 16U, 64U, 256U, 1024U, 4096U};
 
 static double now_seconds(void)
@@ -97,6 +101,9 @@ static void cpu_identity(char *model, size_t model_capacity, long *logical_cores
             *colon = '\0';
             char *name = line;
             while (isspace((unsigned char)*name)) ++name;
+            size_t name_length = strlen(name);
+            while (name_length > 0U && isspace((unsigned char)name[name_length - 1U]))
+                name[--name_length] = '\0';
             if (strcmp(name, "model name") == 0 || strcmp(name, "Hardware") == 0 ||
                 strcmp(name, "Processor") == 0) {
                 char *value = colon + 1;
@@ -107,6 +114,24 @@ static void cpu_identity(char *model, size_t model_capacity, long *logical_cores
             }
         }
         fclose(cpuinfo);
+    }
+    if (strcmp(model, "unknown") == 0) {
+        const char *fallbacks[] = {
+            "/sys/devices/virtual/dmi/id/product_name",
+            "/sys/devices/virtual/dmi/id/board_name",
+            "/proc/device-tree/model"
+        };
+        for (size_t index = 0; index < sizeof(fallbacks) / sizeof(fallbacks[0]); ++index) {
+            FILE *identity = fopen(fallbacks[index], "r");
+            if (identity == NULL) continue;
+            if (fgets(model, (int)model_capacity, identity) != NULL) {
+                model[strcspn(model, "\r\n")] = '\0';
+                fclose(identity);
+                if (model[0] != '\0') break;
+            } else {
+                fclose(identity);
+            }
+        }
     }
 #endif
 }
@@ -126,8 +151,8 @@ static int write_row(FILE *file, const char *method, const char *metric,
                      const char *status, double seconds, double median, double p95,
                      const char *cpu_model, long logical_cores)
 {
-    if (fprintf(file, "%s,%s,%d,%zu,%d,%d,", method, metric, k, key_count,
-                threads, repeat) < 0) return -1;
+    if (fprintf(file, "%s,%s,%d,%zu,%d,%d,%d,", method, metric, k, key_count,
+                benchmark_ranks, threads, repeat) < 0) return -1;
     if (strcmp(status, "ok") == 0) {
         if (fprintf(file, "%.9f,%.9f,%.9f,ok,", seconds, median, p95) < 0) return -1;
     } else if (fprintf(file, ",,,%s,", status) < 0) return -1;
@@ -212,136 +237,275 @@ static int write_cuda_unavailable(FILE *file, int k, size_t key_count,
 }
 #endif
 
+#ifdef QS_HAVE_MPI
+static int benchmark_mpi_method(FILE *file, int rank, int k, size_t key_count,
+                               uint64_t seed,
+                               const qs_matvec_result_t *serial_reference,
+                               qs_matvec_result_t *root_output,
+                               const char *cpu_model, long logical_cores)
+{
+    double total[REPEATS], compute[REPEATS], communication[REPEATS];
+    for (int iteration = 0; iteration < WARMUPS + REPEATS; ++iteration) {
+        double total_ms = 0.0, compute_ms = 0.0, communication_ms = 0.0;
+        const int result = qs_matvec_ntt_mpi(k, key_count, seed,
+            rank == 0 ? root_output : NULL, &total_ms, &compute_ms, &communication_ms);
+        if (result != 0) {
+            if (rank == 0) {
+                const char *metrics[] = {"total", "compute", "communication"};
+                for (size_t i = 0; i < sizeof(metrics) / sizeof(metrics[0]); ++i)
+                    (void)write_status(file, "mpi_ntt", metrics[i], k, key_count,
+                        1, "mpi_execution_failed", cpu_model, logical_cores);
+            }
+            return -1;
+        }
+        if (iteration >= WARMUPS) {
+            const int sample = iteration - WARMUPS;
+            total[sample] = total_ms / 1000.0;
+            compute[sample] = compute_ms / 1000.0;
+            communication[sample] = communication_ms / 1000.0;
+            int correct = 1;
+            if (rank == 0)
+                correct = results_equal(serial_reference, root_output, key_count, k);
+            if (MPI_Bcast(&correct, 1, MPI_INT, 0, MPI_COMM_WORLD) != MPI_SUCCESS || !correct) {
+                if (rank == 0) {
+                    const char *metrics[] = {"total", "compute", "communication"};
+                    for (size_t i = 0; i < sizeof(metrics) / sizeof(metrics[0]); ++i)
+                        (void)write_status(file, "mpi_ntt", metrics[i], k, key_count,
+                            1, "correctness_failed", cpu_model, logical_cores);
+                }
+                return -1;
+            }
+        }
+    }
+    if (rank == 0) {
+        if (write_samples(file, "mpi_ntt", "total", k, key_count,
+                1, total, cpu_model, logical_cores) != 0 ||
+            write_samples(file, "mpi_ntt", "compute", k, key_count,
+                1, compute, cpu_model, logical_cores) != 0 ||
+            write_samples(file, "mpi_ntt", "communication", k, key_count,
+                1, communication, cpu_model, logical_cores) != 0)
+            return -1;
+    }
+    return 0;
+}
+#endif
+
 int main(int argc, char **argv)
 {
+#ifdef QS_HAVE_MPI
+    if (MPI_Init(&argc, &argv) != MPI_SUCCESS) return EXIT_FAILURE;
+    int rank = 0, ranks = 1;
+    if (MPI_Comm_rank(MPI_COMM_WORLD, &rank) != MPI_SUCCESS ||
+        MPI_Comm_size(MPI_COMM_WORLD, &ranks) != MPI_SUCCESS) {
+        (void)MPI_Finalize(); return EXIT_FAILURE;
+    }
+    benchmark_ranks = ranks;
+#else
+    const int rank = 0;
+#endif
     const char *csv_path = argc == 3 && strcmp(argv[1], "--output") == 0
         ? argv[2] : "matvec_observations.csv";
     if (argc != 1 && argc != 3) {
-        fprintf(stderr, "usage: qs_matvec_benchmark [--output CSV]\n");
+        if (rank == 0) fprintf(stderr, "usage: qs_matvec_benchmark [--output CSV]\n");
+#ifdef QS_HAVE_MPI
+        (void)MPI_Finalize();
+#endif
         return EXIT_FAILURE;
     }
-    FILE *file = fopen(csv_path, "w");
-    if (file == NULL) { perror(csv_path); return EXIT_FAILURE; }
+    FILE *file = rank == 0 ? fopen(csv_path, "w") : NULL;
+    int file_ok = rank != 0 || file != NULL;
+#ifdef QS_HAVE_MPI
+    (void)MPI_Bcast(&file_ok, 1, MPI_INT, 0, MPI_COMM_WORLD);
+#endif
+    if (!file_ok) {
+        if (rank == 0) perror(csv_path);
+#ifdef QS_HAVE_MPI
+        (void)MPI_Finalize();
+#endif
+        return EXIT_FAILURE;
+    }
     char cpu_model[256];
     long logical_cores = 0;
     cpu_identity(cpu_model, sizeof(cpu_model), &logical_cores);
-    if (fprintf(file, "method,metric,k,key_count,threads,repeat,seconds,median_seconds,p95_seconds,status,cpu_model,logical_cores,git_commit,git_dirty,build_type,compiler,compiler_flags\n") < 0) {
-        fclose(file); return EXIT_FAILURE;
+    int header_ok = 1;
+    if (rank == 0 && fprintf(file, "method,metric,k,key_count,ranks,threads,repeat,seconds,median_seconds,p95_seconds,status,cpu_model,logical_cores,git_commit,git_dirty,build_type,compiler,compiler_flags\n") < 0)
+        header_ok = 0;
+#ifdef QS_HAVE_MPI
+    (void)MPI_Bcast(&header_ok, 1, MPI_INT, 0, MPI_COMM_WORLD);
+#endif
+    if (!header_ok) {
+        if (rank == 0) fclose(file);
+#ifdef QS_HAVE_MPI
+        (void)MPI_Finalize();
+#endif
+        return EXIT_FAILURE;
     }
-    printf("compiler=%s (%s) build_type=%s flags=%s git_commit=%s git_dirty=%s cpu=\"%s\" logical_cores=%ld warmups=%d repeats=%d\n",
-           __VERSION__, QS_COMPILER, QS_BUILD_TYPE, QS_BUILD_FLAGS, QS_SOURCE_REVISION,
-           QS_SOURCE_DIRTY, cpu_model, logical_cores, WARMUPS, REPEATS);
+    if (rank == 0)
+        printf("compiler=%s (%s) build_type=%s flags=%s git_commit=%s git_dirty=%s cpu=\"%s\" logical_cores=%ld ranks=%d warmups=%d repeats=%d\n",
+               __VERSION__, QS_COMPILER, QS_BUILD_TYPE, QS_BUILD_FLAGS, QS_SOURCE_REVISION,
+               QS_SOURCE_DIRTY, cpu_model, logical_cores, benchmark_ranks, WARMUPS, REPEATS);
 
     int overall_status = 0;
     for (int k = 2; k <= 4; ++k) {
         for (size_t count_index = 0;
              count_index < sizeof(key_counts) / sizeof(key_counts[0]); ++count_index) {
             const size_t key_count = key_counts[count_index];
-            qs_matvec_key_t *keys = (qs_matvec_key_t *)malloc(key_count * sizeof(*keys));
-            qs_matvec_result_t *serial = (qs_matvec_result_t *)malloc(key_count * sizeof(*serial));
-            qs_matvec_result_t *serial_output = (qs_matvec_result_t *)malloc(key_count * sizeof(*serial_output));
-            qs_matvec_result_t *openmp = (qs_matvec_result_t *)malloc(key_count * sizeof(*openmp));
-            if (keys == NULL || serial == NULL || serial_output == NULL || openmp == NULL) {
-                free(keys); free(serial); free(serial_output); free(openmp);
-                if (write_status(file, "serial_ntt", "end_to_end", k, key_count, 1,
-                                 "host_memory_unavailable", cpu_model, logical_cores) != 0) overall_status = 1;
+            qs_matvec_key_t *keys = NULL;
+            qs_matvec_result_t *serial = NULL, *serial_output = NULL;
+#ifdef QS_HAVE_OPENMP
+            qs_matvec_result_t *openmp = NULL;
+#endif
+            int root_ready = 1;
+            if (rank == 0) {
+                keys = (qs_matvec_key_t *)malloc(key_count * sizeof(*keys));
+                serial = (qs_matvec_result_t *)malloc(key_count * sizeof(*serial));
+                serial_output = (qs_matvec_result_t *)malloc(key_count * sizeof(*serial_output));
+#ifdef QS_HAVE_OPENMP
+                openmp = (qs_matvec_result_t *)malloc(key_count * sizeof(*openmp));
+                root_ready = openmp != NULL;
+#endif
+                root_ready = root_ready && keys != NULL && serial != NULL && serial_output != NULL;
+            }
+#ifdef QS_HAVE_MPI
+            (void)MPI_Bcast(&root_ready, 1, MPI_INT, 0, MPI_COMM_WORLD);
+#endif
+            if (!root_ready) {
+                if (rank == 0) {
+                    (void)write_status(file, "serial_ntt", "end_to_end", k, key_count, 1,
+                                       "host_memory_unavailable", cpu_model, logical_cores);
+#ifdef QS_HAVE_OPENMP
+                    for (int threads = 1; threads <= 8; threads *= 2)
+                        (void)write_status(file, "openmp_ntt", "end_to_end", k, key_count,
+                            threads, "host_memory_unavailable", cpu_model, logical_cores);
+#endif
+#ifdef QS_HAVE_CUDA
+                    (void)write_cuda_unavailable(file, k, key_count, "host_memory_unavailable",
+                                                 cpu_model, logical_cores);
+#endif
+#ifdef QS_HAVE_MPI
+                    const char *metrics[] = {"total", "compute", "communication"};
+                    for (size_t i = 0; i < sizeof(metrics) / sizeof(metrics[0]); ++i)
+                        (void)write_status(file, "mpi_ntt", metrics[i], k, key_count,
+                            1, "host_memory_unavailable", cpu_model, logical_cores);
+#endif
+                }
+                free(keys); free(serial); free(serial_output);
+#ifdef QS_HAVE_OPENMP
+                free(openmp);
+#endif
+                continue;
+            }
+
+            int reference_ok = 1;
+            const uint64_t seed = UINT64_C(0x514d4154564543) ^
+                (uint64_t)key_count ^ (uint64_t)k;
+            if (rank == 0 && (qs_matvec_generate(keys, key_count, k, seed) != 0 ||
+                              qs_matvec_ntt(keys, key_count, serial) != 0))
+                reference_ok = 0;
+#ifdef QS_HAVE_MPI
+            (void)MPI_Bcast(&reference_ok, 1, MPI_INT, 0, MPI_COMM_WORLD);
+#endif
+            if (!reference_ok) {
+                if (rank == 0) {
+                    (void)write_status(file, "serial_ntt", "end_to_end", k, key_count, 1,
+                                       "reference_failed", cpu_model, logical_cores);
+#ifdef QS_HAVE_MPI
+                    const char *metrics[] = {"total", "compute", "communication"};
+                    for (size_t i = 0; i < sizeof(metrics) / sizeof(metrics[0]); ++i)
+                        (void)write_status(file, "mpi_ntt", metrics[i], k, key_count,
+                            1, "reference_failed", cpu_model, logical_cores);
+#endif
+                }
+                free(keys); free(serial); free(serial_output);
+#ifdef QS_HAVE_OPENMP
+                free(openmp);
+#endif
+                continue;
+            }
+
+            if (rank == 0) {
+                if (benchmark_cpu_method(file, "serial_ntt", k, key_count, 1, keys,
+                        serial, serial_output, cpu_model, logical_cores) != 0) overall_status = 1;
 #ifdef QS_HAVE_OPENMP
                 for (int threads = 1; threads <= 8; threads *= 2)
-                    if (write_status(file, "openmp_ntt", "end_to_end", k, key_count,
-                                     threads, "host_memory_unavailable", cpu_model,
-                                     logical_cores) != 0) overall_status = 1;
+                    if (benchmark_cpu_method(file, "openmp_ntt", k, key_count, threads,
+                            keys, serial, openmp, cpu_model, logical_cores) != 0) overall_status = 1;
 #endif
 #ifdef QS_HAVE_CUDA
-                if (write_cuda_unavailable(file, k, key_count, "host_memory_unavailable",
-                                           cpu_model, logical_cores) != 0)
+                qs_matvec_result_t *gpu = (qs_matvec_result_t *)malloc(key_count * sizeof(*gpu));
+                if (gpu == NULL) {
+                    (void)write_cuda_unavailable(file, k, key_count, "host_memory_unavailable",
+                                                 cpu_model, logical_cores);
+                } else if (qs_cuda_matvec_ntt(keys, key_count, gpu, NULL) != 0) {
+                    (void)write_cuda_unavailable(file, k, key_count,
+                        "cuda_execution_failed_or_device_memory_unavailable", cpu_model, logical_cores);
+                } else if (!results_equal(serial, gpu, key_count, k)) {
+                    (void)write_cuda_unavailable(file, k, key_count, "correctness_failed",
+                                                 cpu_model, logical_cores);
                     overall_status = 1;
-#endif
-                continue;
-            }
-
-            if (qs_matvec_generate(keys, key_count, k,
-                    UINT64_C(0x514d4154564543) ^ (uint64_t)key_count ^ (uint64_t)k) != 0 ||
-                qs_matvec_ntt(keys, key_count, serial) != 0) {
-                (void)write_status(file, "serial_ntt", "end_to_end", k, key_count, 1,
-                                   "reference_failed", cpu_model, logical_cores);
-                free(keys); free(serial); free(serial_output); free(openmp);
-                overall_status = 1;
-                continue;
-            }
-
-            if (benchmark_cpu_method(file, "serial_ntt", k, key_count, 1, keys,
-                    serial, serial_output, cpu_model, logical_cores) != 0) overall_status = 1;
-#ifdef QS_HAVE_OPENMP
-            for (int threads = 1; threads <= 8; threads *= 2)
-                if (benchmark_cpu_method(file, "openmp_ntt", k, key_count, threads,
-                        keys, serial, openmp, cpu_model, logical_cores) != 0) overall_status = 1;
-#endif
-#ifdef QS_HAVE_CUDA
-            qs_matvec_result_t *gpu = (qs_matvec_result_t *)malloc(key_count * sizeof(*gpu));
-            if (gpu == NULL) {
-                if (write_cuda_unavailable(file, k, key_count, "host_memory_unavailable",
-                                           cpu_model, logical_cores) != 0)
-                    overall_status = 1;
-            } else if (qs_cuda_matvec_ntt(keys, key_count, gpu, NULL) != 0) {
-                if (write_cuda_unavailable(file, k, key_count,
-                        "cuda_execution_failed_or_device_memory_unavailable",
-                        cpu_model, logical_cores) != 0)
-                    overall_status = 1;
-            } else if (!results_equal(serial, gpu, key_count, k)) {
-                (void)write_cuda_unavailable(file, k, key_count, "correctness_failed",
-                                             cpu_model, logical_cores);
-                fprintf(stderr, "CUDA pre-timing correctness failed k=%d keys=%zu\n", k, key_count);
-                overall_status = 1;
-            } else {
-                double end_to_end[REPEATS], compute[REPEATS], h2d[REPEATS];
-                double d2h[REPEATS], transfer[REPEATS];
-                int cuda_failed = 0;
-                const char *cuda_failure_status =
-                    "cuda_execution_failed_or_device_memory_unavailable";
-                for (int iteration = 0; iteration < WARMUPS + REPEATS; ++iteration) {
-                    qs_cuda_matvec_timing_t timing;
-                    const double start = now_seconds();
-                    const int result = qs_cuda_matvec_ntt(keys, key_count, gpu, &timing);
-                    const double elapsed = now_seconds() - start;
-                    if (result != 0) { cuda_failed = 1; break; }
-                    if (iteration >= WARMUPS) {
-                        const int sample = iteration - WARMUPS;
-                        end_to_end[sample] = elapsed;
-                        compute[sample] = timing.device_compute_ms / 1000.0;
-                        h2d[sample] = timing.host_to_device_ms / 1000.0;
-                        d2h[sample] = timing.device_to_host_ms / 1000.0;
-                        transfer[sample] = h2d[sample] + d2h[sample];
-                        /* Exact comparison is after the host end timestamp. */
-                        if (!results_equal(serial, gpu, key_count, k)) {
-                            fprintf(stderr, "CUDA timed-run correctness failed k=%d keys=%zu\n", k, key_count);
-                            cuda_failure_status = "correctness_failed";
-                            cuda_failed = 1; overall_status = 1; break;
+                } else {
+                    double end_to_end[REPEATS], compute[REPEATS], h2d[REPEATS];
+                    double d2h[REPEATS], transfer[REPEATS];
+                    int cuda_failed = 0;
+                    const char *cuda_failure_status =
+                        "cuda_execution_failed_or_device_memory_unavailable";
+                    for (int iteration = 0; iteration < WARMUPS + REPEATS; ++iteration) {
+                        qs_cuda_matvec_timing_t timing;
+                        const double start = now_seconds();
+                        const int result = qs_cuda_matvec_ntt(keys, key_count, gpu, &timing);
+                        const double elapsed = now_seconds() - start;
+                        if (result != 0) { cuda_failed = 1; break; }
+                        if (iteration >= WARMUPS) {
+                            const int sample = iteration - WARMUPS;
+                            end_to_end[sample] = elapsed;
+                            compute[sample] = timing.device_compute_ms / 1000.0;
+                            h2d[sample] = timing.host_to_device_ms / 1000.0;
+                            d2h[sample] = timing.device_to_host_ms / 1000.0;
+                            transfer[sample] = h2d[sample] + d2h[sample];
+                            if (!results_equal(serial, gpu, key_count, k)) {
+                                cuda_failure_status = "correctness_failed";
+                                cuda_failed = 1; overall_status = 1; break;
+                            }
                         }
                     }
-                }
-                if (cuda_failed) {
-                    if (write_cuda_unavailable(file, k, key_count, cuda_failure_status,
-                                               cpu_model, logical_cores) != 0)
+                    if (cuda_failed) {
+                        (void)write_cuda_unavailable(file, k, key_count, cuda_failure_status,
+                                                     cpu_model, logical_cores);
+                    } else if (write_samples(file, "cuda_ntt", "compute", k, key_count, 1,
+                                compute, cpu_model, logical_cores) != 0 ||
+                               write_samples(file, "cuda_ntt", "h2d", k, key_count, 1,
+                                h2d, cpu_model, logical_cores) != 0 ||
+                               write_samples(file, "cuda_ntt", "d2h", k, key_count, 1,
+                                d2h, cpu_model, logical_cores) != 0 ||
+                               write_samples(file, "cuda_ntt", "transfer", k, key_count, 1,
+                                transfer, cpu_model, logical_cores) != 0 ||
+                               write_samples(file, "cuda_ntt", "end_to_end", k, key_count, 1,
+                                end_to_end, cpu_model, logical_cores) != 0) {
                         overall_status = 1;
-                } else if (write_samples(file, "cuda_ntt", "compute", k, key_count, 1,
-                            compute, cpu_model, logical_cores) != 0 ||
-                           write_samples(file, "cuda_ntt", "h2d", k, key_count, 1,
-                            h2d, cpu_model, logical_cores) != 0 ||
-                           write_samples(file, "cuda_ntt", "d2h", k, key_count, 1,
-                            d2h, cpu_model, logical_cores) != 0 ||
-                           write_samples(file, "cuda_ntt", "transfer", k, key_count, 1,
-                            transfer, cpu_model, logical_cores) != 0 ||
-                           write_samples(file, "cuda_ntt", "end_to_end", k, key_count, 1,
-                            end_to_end, cpu_model, logical_cores) != 0) {
-                    overall_status = 1;
+                    }
                 }
-            }
-            free(gpu);
+                free(gpu);
 #endif
-            free(keys); free(serial); free(serial_output); free(openmp);
+            }
+#ifdef QS_HAVE_MPI
+            if (benchmark_mpi_method(file, rank, k, key_count, seed, serial,
+                    serial_output, cpu_model, logical_cores) != 0 && rank == 0)
+                overall_status = 1;
+#endif
+            free(keys); free(serial); free(serial_output);
+#ifdef QS_HAVE_OPENMP
+            free(openmp);
+#endif
         }
     }
-    if (fclose(file) != 0) { perror("close CSV"); return EXIT_FAILURE; }
-    printf("raw observations: %s\n", csv_path);
-    return overall_status == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    int final_status = overall_status;
+    if (rank == 0) {
+        if (fclose(file) != 0) { perror("close CSV"); final_status = EXIT_FAILURE; }
+        printf("raw observations: %s\n", csv_path);
+    }
+#ifdef QS_HAVE_MPI
+    (void)MPI_Bcast(&final_status, 1, MPI_INT, 0, MPI_COMM_WORLD);
+    (void)MPI_Finalize();
+#endif
+    return final_status == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

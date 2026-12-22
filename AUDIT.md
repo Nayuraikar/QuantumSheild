@@ -13,6 +13,7 @@ Scope: initial source/repository inspection, then follow-up implementation and v
 | `src/math/` | Portable C modular arithmetic and polynomial add/subtract/multiply. |
 | `src/ntt/` | Portable C forward/inverse NTT and quadratic base multiplication. |
 | `src/math/qs_matvec.c`, `include/qs_matvec.h` | Seeded benchmark input generation and serial/OpenMP matrix-vector execution. |
+| `src/math/qs_matvec_mpi.c`, `tests/test_matvec_mpi.c` | Optional MPI scatter/compute/gather and serial-equivalence tests. |
 | `include/` | Public C types, parameters, math, polynomial, NTT, and CUDA/AWACS interfaces. |
 | `cuda/math/`, `cuda/ntt/`, `cuda/kernels/` | CUDA modular/polynomial kernels, NTT, base multiplication, and product composition. |
 | `cuda/runtime/` | CUDA allocation/dispatch, device information, and AWACS policy code. |
@@ -30,7 +31,7 @@ Main build files are `CMakeLists.txt` and `Makefile`; project scope is described
 
 - C11: all portable CPU implementation and CPU tests (`src/`, most of `tests/`).
 - CUDA C++: `.cu` files under `cuda/`, `benchmarks/cuda_benchmark.cu`, and `tests/test_cuda.cu`; CUDA headers use C++ constructs as well.
-- Python 3: `tools/environment_check.py` only.
+- Shell: `tools/environment_check.sh` reports compiler, MPI, CPU, and GPU availability.
 - Shell: `tools/*.sh` and `Makefile` recipes.
 - Markdown/CMake: documentation and build configuration.
 
@@ -52,14 +53,14 @@ Main build files are `CMakeLists.txt` and `Makefile`; project scope is described
 | CUDA kernels | **PARTIAL** | Implementations in `cuda/math/`, `cuda/ntt/`, `cuda/kernels/`, and dispatch in `cuda/runtime/`. Not compiled or run here: CMake reported no CUDA compiler. Correctness on NVIDIA hardware remains unverified. |
 | Batching | **PARTIAL** | CUDA batched NTT and polynomial multiplication APIs/kernels in `cuda/ntt/ntt_basic.cu`, `cuda/ntt/intt.cu`, `cuda/ntt/base_mul.cu`, `cuda/kernels/poly_mul.cu`, and chunk dispatch in `cuda/runtime/dispatch.cu`. No CPU batch API was found; GPU batch paths are unverified on this Mac. |
 | OpenMP | **DONE (workload scope)** | Optional key-parallel implementation in `src/math/qs_matvec.c`; output checked against serial NTT for 1, 2, 4, and 8 threads. AppleClang found the already-installed Homebrew OpenMP runtime. This does not cover broader ML-KEM or CUDA work. |
-| MPI | **MISSING** | No MPI headers, calls, build linkage, or implementation found. |
+| MPI | **DONE (workload scope)** | `src/math/qs_matvec_mpi.c` has rank 0 generate seeded keys, uneven `MPI_Scatterv`, local serial NTT computation, and `MPI_Gatherv`. `tests/test_matvec_mpi.c` passed under 1, 2, and 4 ranks, including more ranks than keys. |
 | OpenACC | **MISSING** | No OpenACC directives, headers, or build configuration found. |
 | MPI+CUDA | **MISSING** | Neither MPI implementation nor their integration is present. |
 | Matrix-vector `t = A·s + e` | **DONE (benchmark workload)** | `include/qs_matvec.h` and `src/math/qs_matvec.c` implement `k=2,3,4` over independent keys, using the existing NTT polynomial multiply/add path and deterministic seeded residues. `qs_matvec_schoolbook` is the direct negacyclic reference. The generator is explicitly not secure sampling and this is not a full ML-KEM implementation. |
 | Full ML-KEM keygen, encapsulation, decapsulation | **MISSING** | No KEM API, SHA3/SHAKE, sampling, encoding/compression, ciphertext processing, or KEM flow found. `README.md` explicitly says no complete ML-KEM pipeline. |
 | AWACS | **PARTIAL** | A host-side fixed/rule-based selector and chunking wrappers exist in `cuda/runtime/awacs.cu`, `cuda/runtime/dispatch.cu`, and `include/qs_cuda.h`. Only one launch geometry is registered; the throughput rule uses a fixed chunk of 16 for batches above 16. It is not an evaluated adaptive optimizer. CUDA code has not been locally built/run here. |
 | Tests | **PARTIAL** | Three CPU CTest tests pass locally, including `tests/test_matvec.c` comparisons for k=2,3,4 and OpenMP thread counts. CUDA tests exist in `tests/test_cuda.cu` but could not be built/run here. No full KEM tests exist because the KEM is missing. |
-| Benchmarks | **PARTIAL** | `benchmarks/matvec_benchmark.c` and `benchmarks/cuda_benchmark.cu` provide CPU and CUDA benchmark sources. CPU raw CSV was generated under `/private/tmp`; CUDA benchmark remains unbuilt/unrun here. |
+| Benchmarks | **PARTIAL** | `benchmarks/matvec_benchmark.c` sweeps 1, 16, 64, 256, 1024, and 4096 keys for `k=2,3,4`. A four-rank run produced 4,320 raw rows at `/private/tmp/qs-mpi-matvec-r4-final.csv`, with slowest-rank MPI total/compute/communication metrics. CUDA rows were not produced on this Mac. |
 
 ## What built and ran on this Mac
 
@@ -111,13 +112,12 @@ An important caveat: the repeated `selector_latency` measurement is a separate s
 
 ## Python and third-party libraries
 
-Only `tools/environment_check.py` is Python. It imports `platform`, `re`, `shutil`, and `subprocess`, all from the Python standard library (`re` appears unused). It invokes local executable tools (`gcc`, `clang`, `cmake`, `nvcc`, `nvidia-smi`) when available. No Python third-party dependency, requirements file, or package manifest was found.
+The former Python environment diagnostic was replaced with `tools/environment_check.sh`. No Python runtime or third-party Python dependency is required by this project. Linux CPU model parsing now trims whitespace around `/proc/cpuinfo` field names and falls back to DMI/device-tree model files.
 
 The core CPU implementation is C. CUDA code uses CUDA C++ and the CUDA runtime/toolchain; CUDA is an external platform dependency, not a Python library. The normal CPU build has no third-party library linkage declared in `CMakeLists.txt`.
 
 ## Remaining work, in priority order
 
 1. Complete and validate ML-KEM keygen, encapsulation, and decapsulation with standardized inputs and official vectors. The current seeded matrix-vector generator is benchmark-only.
-2. Validate CUDA kernels and AWACS on supported NVIDIA hardware; this remains out of scope for the current change.
-3. MPI, OpenACC, and MPI+CUDA remain absent and are out of scope for this change.
-4. Compare and validate broader backend implementations only if subsequently requested; this change adds the requested CPU serial/OpenMP workload and benchmark.
+2. Validate CUDA kernels and AWACS on supported NVIDIA hardware; this remains unverified on this Mac.
+3. OpenACC and MPI+CUDA remain absent and are out of scope.

@@ -34,6 +34,12 @@ int qs_matvec_schoolbook(const qs_matvec_key_t *keys, size_t key_count,
 int qs_matvec_ntt_openmp(const qs_matvec_key_t *keys, size_t key_count,
                          qs_matvec_result_t *results, int thread_count);
 #endif
+#ifdef QS_HAVE_MPI
+int qs_matvec_ntt_mpi(int k, size_t key_count, uint64_t seed,
+                      qs_matvec_result_t *root_results,
+                      double *total_ms, double *compute_ms,
+                      double *communication_ms);
+#endif
 
 #ifdef __cplusplus
 }

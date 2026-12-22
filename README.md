@@ -15,7 +15,9 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-The CPU matrix-vector benchmark can be run with `./build/qs_matvec_benchmark --output matvec.csv`. It generates deterministic benchmark inputs (not cryptographic samples), checks the NTT result against a schoolbook reference before timing, and writes 5 warm-ups, 30 raw observations per method/configuration, median and P95, compiler/build flags, and the configured Git revision. When OpenMP C support is found, the benchmark also compares 1, 2, 4, and 8 threads. Set `OpenMP_ROOT` to a local OpenMP installation when the compiler does not discover it automatically. OpenMP is optional; `-DQS_ENABLE_OPENMP=OFF` builds the serial workload only.
+The matrix-vector benchmark sweeps 1, 16, 64, 256, 1024, and 4096 independent keys for `k=2,3,4`, with 5 warm-ups and 30 raw observations per method/configuration. It writes median/P95, CPU model, logical CPU count, compiler/build flags, Git revision, and MPI rank count to one CSV. Inputs are deterministic benchmark data, not cryptographic samples. The serial implementation is the exact-output reference for OpenMP, MPI, and CUDA measurements; the unit test also checks the serial path against schoolbook multiplication.
+
+OpenMP and MPI are optional. CMake detects them when `QS_ENABLE_OPENMP` and `QS_ENABLE_MPI` are enabled. For an MPI run, launch the benchmark with the desired rank count, for example `mpirun -n 4 ./build/qs_matvec_benchmark --output results/matvec-mpi-r4.csv`. MPI distributes whole keys, including uneven partitions and ranks assigned zero keys. MPI CSV time metrics report the slowest rank.
 
 The convenience target `make test` configures CUDA detection automatically and runs the same checks. On a Mac without NVCC, CMake builds CPU modules only.
 
@@ -45,7 +47,7 @@ ctest --test-dir build --output-on-failure
 ./build/qs_cuda_smoke
 ```
 
-Alternatively, after making `tools/clone_to_kaggle.sh` available, run it with the repository URL and optional destination. The setup script reports the runtime environment, configures the optional CUDA target, and builds. A successful build alone does not establish CUDA runtime correctness; the smoke test must run on an NVIDIA GPU. `python3 tools/environment_check.py` reports available compiler and GPU details.
+Alternatively, after making `tools/clone_to_kaggle.sh` available, run it with the repository URL and optional destination. The setup script reports the runtime environment, configures the optional CUDA target, and builds. A successful build alone does not establish CUDA runtime correctness; the smoke test must run on an NVIDIA GPU. `sh tools/environment_check.sh` reports compiler, MPI, CPU, and GPU details.
 
 ## Current scope
 
@@ -53,6 +55,7 @@ Alternatively, after making `tools/clone_to_kaggle.sh` available, run it with th
 - FIPS 203 forward/inverse NTT and quadratic base multiplication, with CPU correctness tests.
 - Serial C `t = A·s + e` benchmark workload for `k=2,3,4`, plus an independent schoolbook polynomial-product reference.
 - Optional OpenMP execution over independent keys, checked against the serial NTT output.
+- Optional MPI execution over distributed keys, checked against serial C for 1, 2, and 4 ranks.
 - Optional CUDA device-information smoke test and a basic modular-add kernel source.
 - Architecture, specification, research questions, and measurement methodology in `docs/`.
 
