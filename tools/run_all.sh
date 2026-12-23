@@ -52,6 +52,11 @@ if (( BUILD_READY )); then
         "$RESULTS_DIR/matvec-all-ranks1.csv" \
         "$BUILD_DIR/qs_matvec_benchmark" --output "$csv_tmp" || true
 
+    csv_tmp="$RESULTS_DIR/.mlkem-ek.$$.csv"
+    run_csv_stage "ML-KEM ek generation benchmark" "$csv_tmp" \
+        "$RESULTS_DIR/mlkem-ek.csv" \
+        "$BUILD_DIR/qs_mlkem_ek_benchmark" --output "$csv_tmp" || true
+
     if command -v mpirun >/dev/null 2>&1; then
         csv_tmp="$RESULTS_DIR/.matvec-all-ranks2.$$.csv"
         run_csv_stage "two-rank matvec benchmark" "$csv_tmp" \

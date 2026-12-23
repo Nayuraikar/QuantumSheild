@@ -321,6 +321,30 @@ if(QS_ENABLE_STAGE3)
     if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(quantumshield_stage3_cpu PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     endif()
+
+    add_library(quantumshield_mlkem_cpu STATIC
+        src/symmetric/qs_sha3.c
+        src/mlkem/qs_mlkem_ek.c)
+    target_include_directories(quantumshield_mlkem_cpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(quantumshield_mlkem_cpu PUBLIC quantumshield_stage3_cpu quantumshield_cpu)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(quantumshield_mlkem_cpu PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+    if(QS_ENABLE_CUDA AND CMAKE_CUDA_COMPILER)
+        target_link_libraries(quantumshield_mlkem_cpu PUBLIC quantumshield_stage3_cuda quantumshield_cuda CUDA::cudart)
+        target_compile_definitions(quantumshield_mlkem_cpu PUBLIC QS_HAVE_CUDA=1)
+    endif()
+
+    add_executable(qs_mlkem_ek_benchmark benchmarks/mlkem_ek_benchmark.c)
+    target_link_libraries(qs_mlkem_ek_benchmark PRIVATE quantumshield_mlkem_cpu m)
+    if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(qs_mlkem_ek_benchmark PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+    target_compile_definitions(qs_mlkem_ek_benchmark PRIVATE
+        QS_SOURCE_REVISION="${QS_SOURCE_REVISION}"
+        QS_SOURCE_DIRTY="${QS_SOURCE_DIRTY}"
+        QS_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+        QS_COMPILER="${CMAKE_C_COMPILER_ID}-${CMAKE_C_COMPILER_VERSION}")
 endif()
 
 if(BUILD_TESTING)
@@ -344,5 +368,13 @@ if(BUILD_TESTING)
         target_link_libraries(test_stage3_host PRIVATE quantumshield_stage3_cpu quantumshield_cpu)
         set_target_properties(test_stage3_host PROPERTIES CXX_STANDARD 14 CXX_STANDARD_REQUIRED YES)
         add_test(NAME stage3_host_matrix_gen COMMAND test_stage3_host)
+
+        add_executable(test_mlkem_ek tests/test_mlkem_ek.c)
+        target_include_directories(test_mlkem_ek PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+        target_link_libraries(test_mlkem_ek PRIVATE quantumshield_mlkem_cpu)
+        if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+            target_compile_options(test_mlkem_ek PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+        endif()
+        add_test(NAME mlkem_ek_acvp_vectors COMMAND test_mlkem_ek)
     endif()
 endif()
