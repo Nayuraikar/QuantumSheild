@@ -8,6 +8,7 @@
   if (U.buildSimulation) U.buildSimulation();
   if (U.buildNttLab) U.buildNttLab();
   if (U.buildStudy) U.buildStudy();
+  if (U.buildMlkemEk) U.buildMlkemEk();
   if (U.buildServer) U.buildServer();
 
   const h = window.location.hash.replace("#", "");

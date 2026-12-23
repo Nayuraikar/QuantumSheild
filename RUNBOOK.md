@@ -6,9 +6,9 @@ QuantumShield benchmarks and studies the core polynomial-ring matrix-vector mult
 
 - **Real use**: Evaluating parallelization strategies (OpenMP, MPI, CUDA, MPI+CUDA, OpenACC) and GPU optimisation factors (thread mapping, modular reduction, and on-GPU FIPS 203 `SampleNTT` matrix generation) for high-throughput post-quantum key generation / encapsulation workloads.
 - **Limitations**:
-  - Not a full ML-KEM implementation (no key encapsulation/decapsulation, ciphertext compression, or secret/error CBD sampling).
-  - Baseline `qs_matvec_generate` uses a deterministic xorshift64 PRNG (`matvec_std`), not cryptographic randomness.
-  - Stage 3 (`ntt_domain_gen`) implements FIPS 203 `SHAKE128` + `SampleNTT(rho || j || i)` for `A` in the NTT domain, but `s` and `e` still use deterministic test inputs.
+  - Not a full ML-KEM implementation (implements FIPS 203 public key `ek` generation only; no key encapsulation/decapsulation or ciphertext compression).
+  - Baseline `qs_matvec_generate` (`matvec_std`) and Stage 1–3 benchmarks use deterministic xorshift64 inputs, not cryptographic randomness or CBD sampling.
+  - `src/mlkem/qs_mlkem_ek.c` implements FIPS 203 `SHA3-512(d||k)`, `SHAKE256` + `SamplePolyCBD` for `s, e`, `SampleNTT` for `A`, and `ByteEncode12` for `ek` (benchmarked in `qs_mlkem_ek_benchmark` with synthetic seeded `d` values).
   - All MPI measurements were run on a single 4-logical-core machine, so they do not demonstrate multi-node network scaling.
 
 ---

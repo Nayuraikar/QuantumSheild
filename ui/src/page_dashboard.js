@@ -81,7 +81,7 @@
             <h2 class="big-statement">QuantumShield computes <code>t = A&middot;s + e</code> across 6 backends.</h2>
             <p class="body-copy">
               Replacing O(N&sup2;) schoolbook multiplication with O(N log N) Number Theoretic Transforms (NTT)
-              turns independent keys into parallel CPU, MPI, and GPU workloads. Not a full ML-KEM implementation.
+              turns independent keys into parallel CPU, MPI, and GPU workloads. Includes FIPS 203 ML-KEM public key (<code>ek</code>) generation; not a full ML-KEM encapsulation/decapsulation implementation.
             </p>
           </div>
           <div>

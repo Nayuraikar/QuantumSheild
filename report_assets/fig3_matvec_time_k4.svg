@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="540" viewBox="0 0 920 540">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="460" y="24" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#141c2b">t = A*s + e: Median Time vs Key Count (k = 4)</text>
+<text x="460" y="42" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52627a">Source: final_results/matvec-all-ranks1.csv, ranks2.csv, openacc.csv (rev da00628)</text>
+<path d="M 88.0 428.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="432.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^-1</text>
+<path d="M 88.0 354.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="358.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^0</text>
+<path d="M 88.0 280.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="284.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^1</text>
+<path d="M 88.0 206.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="210.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^2</text>
+<path d="M 88.0 132.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="136.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^3</text>
+<path d="M 88.0 58.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="62.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^4</text>
+<path d="M 88.0 58.0 V 428.0 H 878.0" fill="none" stroke="#141c2b"/>
+<text x="483.0" y="468" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#141c2b">Key count (log scale)</text>
+<text transform="translate(22 243.0) rotate(-90)" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#141c2b">Median time (ms, log scale)</text>
+<polyline fill="none" stroke="#111827" stroke-width="2" points="88.0,347.2 351.3,257.0 483.0,212.5 614.7,167.7 746.3,123.2 878.0,78.9 "/>
+<circle cx="88.0" cy="347.2" r="3.2" fill="#111827"/>
+<circle cx="351.3" cy="257.0" r="3.2" fill="#111827"/>
+<circle cx="483.0" cy="212.5" r="3.2" fill="#111827"/>
+<circle cx="614.7" cy="167.7" r="3.2" fill="#111827"/>
+<circle cx="746.3" cy="123.2" r="3.2" fill="#111827"/>
+<circle cx="878.0" cy="78.9" r="3.2" fill="#111827"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="2" points="88.0,347.5 351.3,285.6 483.0,240.8 614.7,196.0 746.3,151.7 878.0,107.2 "/>
+<circle cx="88.0" cy="347.5" r="3.2" fill="#2563eb"/>
+<circle cx="351.3" cy="285.6" r="3.2" fill="#2563eb"/>
+<circle cx="483.0" cy="240.8" r="3.2" fill="#2563eb"/>
+<circle cx="614.7" cy="196.0" r="3.2" fill="#2563eb"/>
+<circle cx="746.3" cy="151.7" r="3.2" fill="#2563eb"/>
+<circle cx="878.0" cy="107.2" r="3.2" fill="#2563eb"/>
+<polyline fill="none" stroke="#dc2626" stroke-width="2" points="88.0,398.1 351.3,366.2 483.0,329.4 614.7,287.5 746.3,257.6 878.0,212.8 "/>
+<circle cx="88.0" cy="398.1" r="3.2" fill="#dc2626"/>
+<circle cx="351.3" cy="366.2" r="3.2" fill="#dc2626"/>
+<circle cx="483.0" cy="329.4" r="3.2" fill="#dc2626"/>
+<circle cx="614.7" cy="287.5" r="3.2" fill="#dc2626"/>
+<circle cx="746.3" cy="257.6" r="3.2" fill="#dc2626"/>
+<circle cx="878.0" cy="212.8" r="3.2" fill="#dc2626"/>
+<polyline fill="none" stroke="#16a34a" stroke-width="2" points="88.0,347.3 351.3,257.6 483.0,212.8 614.7,168.0 746.3,123.3 878.0,78.6 "/>
+<circle cx="88.0" cy="347.3" r="3.2" fill="#16a34a"/>
+<circle cx="351.3" cy="257.6" r="3.2" fill="#16a34a"/>
+<circle cx="483.0" cy="212.8" r="3.2" fill="#16a34a"/>
+<circle cx="614.7" cy="168.0" r="3.2" fill="#16a34a"/>
+<circle cx="746.3" cy="123.3" r="3.2" fill="#16a34a"/>
+<circle cx="878.0" cy="78.6" r="3.2" fill="#16a34a"/>
+<polyline fill="none" stroke="#7c3aed" stroke-width="2" points="88.0,397.9 351.3,365.0 483.0,328.6 614.7,291.3 746.3,245.2 878.0,192.5 "/>
+<circle cx="88.0" cy="397.9" r="3.2" fill="#7c3aed"/>
+<circle cx="351.3" cy="365.0" r="3.2" fill="#7c3aed"/>
+<circle cx="483.0" cy="328.6" r="3.2" fill="#7c3aed"/>
+<circle cx="614.7" cy="291.3" r="3.2" fill="#7c3aed"/>
+<circle cx="746.3" cy="245.2" r="3.2" fill="#7c3aed"/>
+<circle cx="878.0" cy="192.5" r="3.2" fill="#7c3aed"/>
+<polyline fill="none" stroke="#d97706" stroke-width="2" points="88.0,343.1 351.3,277.0 483.0,232.6 614.7,188.2 746.3,145.5 878.0,100.3 "/>
+<circle cx="88.0" cy="343.1" r="3.2" fill="#d97706"/>
+<circle cx="351.3" cy="277.0" r="3.2" fill="#d97706"/>
+<circle cx="483.0" cy="232.6" r="3.2" fill="#d97706"/>
+<circle cx="614.7" cy="188.2" r="3.2" fill="#d97706"/>
+<circle cx="746.3" cy="145.5" r="3.2" fill="#d97706"/>
+<circle cx="878.0" cy="100.3" r="3.2" fill="#d97706"/>
+<polyline fill="none" stroke="#0891b2" stroke-width="2" points="88.0,397.3 351.3,376.0 483.0,345.6 614.7,305.3 746.3,257.2 878.0,211.4 "/>
+<circle cx="88.0" cy="397.3" r="3.2" fill="#0891b2"/>
+<circle cx="351.3" cy="376.0" r="3.2" fill="#0891b2"/>
+<circle cx="483.0" cy="345.6" r="3.2" fill="#0891b2"/>
+<circle cx="614.7" cy="305.3" r="3.2" fill="#0891b2"/>
+<circle cx="746.3" cy="257.2" r="3.2" fill="#0891b2"/>
+<circle cx="878.0" cy="211.4" r="3.2" fill="#0891b2"/>
+<polyline fill="none" stroke="#9d174d" stroke-width="2" points="88.0,311.0 351.3,308.2 483.0,302.2 614.7,275.4 746.3,272.0 878.0,232.0 "/>
+<circle cx="88.0" cy="311.0" r="3.2" fill="#9d174d"/>
+<circle cx="351.3" cy="308.2" r="3.2" fill="#9d174d"/>
+<circle cx="483.0" cy="302.2" r="3.2" fill="#9d174d"/>
+<circle cx="614.7" cy="275.4" r="3.2" fill="#9d174d"/>
+<circle cx="746.3" cy="272.0" r="3.2" fill="#9d174d"/>
+<circle cx="878.0" cy="232.0" r="3.2" fill="#9d174d"/>
+<text x="88.0" y="446" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">1</text>
+<text x="351.3" y="446" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">16</text>
+<text x="483.0" y="446" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">64</text>
+<text x="614.7" y="446" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">256</text>
+<text x="746.3" y="446" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">1024</text>
+<text x="878.0" y="446" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">4096</text>
+<line x1="90" y1="492" x2="108" y2="492" stroke="#111827" stroke-width="3"/><text x="114" y="496" font-size="11" font-family="sans-serif" fill="#141c2b">Serial</text>
+<line x1="290" y1="492" x2="308" y2="492" stroke="#2563eb" stroke-width="3"/><text x="314" y="496" font-size="11" font-family="sans-serif" fill="#141c2b">OpenMP best</text>
+<line x1="490" y1="492" x2="508" y2="492" stroke="#dc2626" stroke-width="3"/><text x="514" y="496" font-size="11" font-family="sans-serif" fill="#141c2b">CUDA</text>
+<line x1="690" y1="492" x2="708" y2="492" stroke="#16a34a" stroke-width="3"/><text x="714" y="496" font-size="11" font-family="sans-serif" fill="#141c2b">MPI 1r</text>
+<line x1="90" y1="512" x2="108" y2="512" stroke="#7c3aed" stroke-width="3"/><text x="114" y="516" font-size="11" font-family="sans-serif" fill="#141c2b">MPI+CUDA 1r</text>
+<line x1="290" y1="512" x2="308" y2="512" stroke="#d97706" stroke-width="3"/><text x="314" y="516" font-size="11" font-family="sans-serif" fill="#141c2b">MPI 2r</text>
+<line x1="490" y1="512" x2="508" y2="512" stroke="#0891b2" stroke-width="3"/><text x="514" y="516" font-size="11" font-family="sans-serif" fill="#141c2b">MPI+CUDA 2r</text>
+<line x1="690" y1="512" x2="708" y2="512" stroke="#9d174d" stroke-width="3"/><text x="714" y="516" font-size="11" font-family="sans-serif" fill="#141c2b">OpenACC</text>
+</svg>

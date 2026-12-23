@@ -57,6 +57,7 @@
           <button class="nav-btn" data-page="simulation" type="button">Execution</button>
           <button class="nav-btn" data-page="nttlab" type="button">NTT Lab</button>
           <button class="nav-btn" data-page="study" type="button">Optimisation study</button>
+          <button class="nav-btn" data-page="mlkem_ek" type="button">ML-KEM ek</button>
           <button class="nav-btn" data-page="server" type="button">Quantum-safe server</button>
         </nav>
       </div>
@@ -68,6 +69,7 @@
       <section id="page-simulation" class="page"></section>
       <section id="page-nttlab" class="page"></section>
       <section id="page-study" class="page"></section>
+      <section id="page-mlkem_ek" class="page"></section>
       <section id="page-server" class="page"></section>
     </main>
 
@@ -89,6 +91,7 @@
     simulation: document.getElementById("page-simulation"),
     nttlab: document.getElementById("page-nttlab"),
     study: document.getElementById("page-study"),
+    mlkem_ek: document.getElementById("page-mlkem_ek"),
     server: document.getElementById("page-server")
   };
 

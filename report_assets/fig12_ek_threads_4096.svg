@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="520" viewBox="0 0 920 520">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="460" y="24" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#141c2b">ML-KEM ek: Effect of Thread Count at 4096 Keys</text>
+<text x="460" y="42" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52627a">Source: new_results/mlkem-ek.csv (rev 5dd8006, openmp_ek vs cuda_ek_omp)</text>
+<path d="M 88.0 410.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="414.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">0 ms</text>
+<path d="M 88.0 333.9 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="337.9" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">500 ms</text>
+<path d="M 88.0 257.8 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="261.8" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">1000 ms</text>
+<path d="M 88.0 181.7 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="185.7" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">1500 ms</text>
+<path d="M 88.0 105.7 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="109.7" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">2000 ms</text>
+<path d="M 88.0 60.0 V 410.0 H 878.0" fill="none" stroke="#141c2b"/>
+<text x="483.0" y="452" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#141c2b">OpenMP thread count</text>
+<text transform="translate(22 235.0) rotate(-90)" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#141c2b">Median end-to-end time (ms)</text>
+<polyline fill="none" stroke="#93c5fd" stroke-width="2.2" points="88.0,293.5 351.3,350.0 614.7,355.8 878.0,360.3 "/>
+<polyline fill="none" stroke="#5eead4" stroke-width="2.4" stroke-dasharray="6 3" points="88.0,395.8 351.3,402.0 614.7,402.0 878.0,402.0 "/>
+<polyline fill="none" stroke="#3b82f6" stroke-width="2.2" points="88.0,202.5 351.3,304.4 614.7,324.6 878.0,324.0 "/>
+<polyline fill="none" stroke="#0d9488" stroke-width="2.4" stroke-dasharray="6 3" points="88.0,395.6 351.3,401.3 614.7,401.5 878.0,401.4 "/>
+<polyline fill="none" stroke="#1d4ed8" stroke-width="2.2" points="88.0,81.1 351.3,239.5 614.7,270.0 878.0,268.4 "/>
+<polyline fill="none" stroke="#115e59" stroke-width="2.4" stroke-dasharray="6 3" points="88.0,390.6 351.3,398.2 614.7,398.3 878.0,398.4 "/>
+<text x="88.0" y="430" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">1</text>
+<text x="351.3" y="430" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">2</text>
+<text x="614.7" y="430" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">4</text>
+<text x="878.0" y="430" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">8</text>
+<line x1="90" y1="484" x2="108" y2="484" stroke="#93c5fd" stroke-width="3"/><text x="114" y="488" font-size="11" font-family="sans-serif" fill="#141c2b">openmp_ek k=2</text>
+<line x1="90" y1="504" x2="108" y2="504" stroke="#5eead4" stroke-width="3" stroke-dasharray="6 3"/><text x="114" y="508" font-size="11" font-family="sans-serif" fill="#141c2b">cuda_ek_omp k=2</text>
+<line x1="350" y1="484" x2="368" y2="484" stroke="#3b82f6" stroke-width="3"/><text x="374" y="488" font-size="11" font-family="sans-serif" fill="#141c2b">openmp_ek k=3</text>
+<line x1="350" y1="504" x2="368" y2="504" stroke="#0d9488" stroke-width="3" stroke-dasharray="6 3"/><text x="374" y="508" font-size="11" font-family="sans-serif" fill="#141c2b">cuda_ek_omp k=3</text>
+<line x1="610" y1="484" x2="628" y2="484" stroke="#1d4ed8" stroke-width="3"/><text x="634" y="488" font-size="11" font-family="sans-serif" fill="#141c2b">openmp_ek k=4</text>
+<line x1="610" y1="504" x2="628" y2="504" stroke="#115e59" stroke-width="3" stroke-dasharray="6 3"/><text x="634" y="508" font-size="11" font-family="sans-serif" fill="#141c2b">cuda_ek_omp k=4</text>
+</svg>

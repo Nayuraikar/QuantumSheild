@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="520" viewBox="0 0 920 520">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="460" y="24" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#141c2b">ML-KEM ek: End-to-End Median Time vs Key Count (k = 2)</text>
+<text x="460" y="42" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52627a">Source: new_results/mlkem-ek.csv (rev 5dd8006, synthetic inputs, best thread count per method)</text>
+<path d="M 88.0 418.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="422.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^-1</text>
+<path d="M 88.0 328.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="332.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^0</text>
+<path d="M 88.0 238.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="242.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^1</text>
+<path d="M 88.0 148.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="152.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^2</text>
+<path d="M 88.0 58.0 H 878.0" stroke="#e2e8f0"/><text x="80.0" y="62.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">10^3</text>
+<path d="M 88.0 58.0 V 418.0 H 878.0" fill="none" stroke="#141c2b"/>
+<text x="483.0" y="456" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#141c2b">Key count (log scale)</text>
+<text transform="translate(22 238.0) rotate(-90)" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#141c2b">Median end-to-end time (ms, log scale)</text>
+<polyline fill="none" stroke="#1c2536" stroke-width="2.4" points="88.0,392.6 351.3,282.9 483.0,228.3 614.7,174.5 746.3,119.3 878.0,67.8 "/>
+<circle cx="88.0" cy="392.6" r="3.5" fill="#1c2536"/>
+<circle cx="351.3" cy="282.9" r="3.5" fill="#1c2536"/>
+<circle cx="483.0" cy="228.3" r="3.5" fill="#1c2536"/>
+<circle cx="614.7" cy="174.5" r="3.5" fill="#1c2536"/>
+<circle cx="746.3" cy="119.3" r="3.5" fill="#1c2536"/>
+<circle cx="878.0" cy="67.8" r="3.5" fill="#1c2536"/>
+<polyline fill="none" stroke="#2563eb" stroke-width="2.4" points="88.0,389.5 351.3,317.7 483.0,261.8 614.7,208.0 746.3,155.9 878.0,101.7 "/>
+<circle cx="88.0" cy="389.5" r="3.5" fill="#2563eb"/>
+<circle cx="351.3" cy="317.7" r="3.5" fill="#2563eb"/>
+<circle cx="483.0" cy="261.8" r="3.5" fill="#2563eb"/>
+<circle cx="614.7" cy="208.0" r="3.5" fill="#2563eb"/>
+<circle cx="746.3" cy="155.9" r="3.5" fill="#2563eb"/>
+<circle cx="878.0" cy="101.7" r="3.5" fill="#2563eb"/>
+<polyline fill="none" stroke="#0f766e" stroke-width="2.4" points="88.0,395.1 351.3,350.0 483.0,306.9 614.7,256.0 746.3,204.8 878.0,149.5 "/>
+<circle cx="88.0" cy="395.1" r="3.5" fill="#0f766e"/>
+<circle cx="351.3" cy="350.0" r="3.5" fill="#0f766e"/>
+<circle cx="483.0" cy="306.9" r="3.5" fill="#0f766e"/>
+<circle cx="614.7" cy="256.0" r="3.5" fill="#0f766e"/>
+<circle cx="746.3" cy="204.8" r="3.5" fill="#0f766e"/>
+<circle cx="878.0" cy="149.5" r="3.5" fill="#0f766e"/>
+<polyline fill="none" stroke="#d97706" stroke-width="2.4" points="88.0,394.3 351.3,361.6 483.0,322.9 614.7,279.3 746.3,226.7 878.0,173.3 "/>
+<circle cx="88.0" cy="394.3" r="3.5" fill="#d97706"/>
+<circle cx="351.3" cy="361.6" r="3.5" fill="#d97706"/>
+<circle cx="483.0" cy="322.9" r="3.5" fill="#d97706"/>
+<circle cx="614.7" cy="279.3" r="3.5" fill="#d97706"/>
+<circle cx="746.3" cy="226.7" r="3.5" fill="#d97706"/>
+<circle cx="878.0" cy="173.3" r="3.5" fill="#d97706"/>
+<text x="88.0" y="436" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">1</text>
+<text x="351.3" y="436" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">16</text>
+<text x="483.0" y="436" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">64</text>
+<text x="614.7" y="436" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">256</text>
+<text x="746.3" y="436" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">1024</text>
+<text x="878.0" y="436" text-anchor="middle" font-size="11" font-family="monospace" fill="#141c2b">4096</text>
+<line x1="140" y1="488" x2="160" y2="488" stroke="#1c2536" stroke-width="3"/><text x="166" y="492" font-size="12" font-family="sans-serif" fill="#141c2b">serial_ek</text>
+<line x1="325" y1="488" x2="345" y2="488" stroke="#2563eb" stroke-width="3"/><text x="351" y="492" font-size="12" font-family="sans-serif" fill="#141c2b">openmp_ek</text>
+<line x1="510" y1="488" x2="530" y2="488" stroke="#0f766e" stroke-width="3"/><text x="536" y="492" font-size="12" font-family="sans-serif" fill="#141c2b">cuda_ek</text>
+<line x1="695" y1="488" x2="715" y2="488" stroke="#d97706" stroke-width="3"/><text x="721" y="492" font-size="12" font-family="sans-serif" fill="#141c2b">cuda_ek_omp</text>
+</svg>

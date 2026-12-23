@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="480" y="24" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="bold" fill="#141c2b">ML-KEM ek: Non-Overlapping Stage Breakdown at 4096 Keys</text>
+<text x="480" y="42" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#52627a">Source: new_results/mlkem-ek.csv (rev 5dd8006, best thread count per method)</text>
+<path d="M 88.0 400.0 H 918.0" stroke="#e2e8f0"/><text x="80.0" y="404.0" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">0 ms</text>
+<path d="M 88.0 326.1 H 918.0" stroke="#e2e8f0"/><text x="80.0" y="330.1" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">500 ms</text>
+<path d="M 88.0 252.2 H 918.0" stroke="#e2e8f0"/><text x="80.0" y="256.2" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">1000 ms</text>
+<path d="M 88.0 178.3 H 918.0" stroke="#e2e8f0"/><text x="80.0" y="182.3" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">1500 ms</text>
+<path d="M 88.0 104.3 H 918.0" stroke="#e2e8f0"/><text x="80.0" y="108.3" text-anchor="end" font-size="11" font-family="monospace" fill="#52627a">2000 ms</text>
+<path d="M 88.0 60.0 V 400.0 H 918.0" fill="none" stroke="#141c2b"/>
+<text transform="translate(22 230.0) rotate(-90)" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#141c2b">Median time (ms)</text>
+<text x="226.3" y="432" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#141c2b">k = 2</text>
+<rect x="124.0" y="388.6" width="38" height="11.4" fill="#2563eb"/>
+<rect x="124.0" y="285.7" width="38" height="102.8" fill="#1c2536"/>
+<rect x="124.0" y="285.7" width="38" height="0.0" fill="#0f766e"/>
+<rect x="124.0" y="284.8" width="38" height="0.9" fill="#d97706"/>
+<text x="143.0" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">serial</text>
+<rect x="180.0" y="394.4" width="38" height="5.6" fill="#2563eb"/>
+<rect x="180.0" y="352.3" width="38" height="42.0" fill="#1c2536"/>
+<rect x="180.0" y="352.3" width="38" height="0.0" fill="#0f766e"/>
+<rect x="180.0" y="351.9" width="38" height="0.4" fill="#d97706"/>
+<text x="199.0" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">omp</text>
+<rect x="236.0" y="388.5" width="38" height="11.5" fill="#2563eb"/>
+<rect x="236.0" y="387.8" width="38" height="0.8" fill="#1c2536"/>
+<rect x="236.0" y="387.3" width="38" height="0.4" fill="#0f766e"/>
+<rect x="236.0" y="386.5" width="38" height="0.9" fill="#d97706"/>
+<text x="255.0" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">cuda</text>
+<rect x="292.0" y="394.4" width="38" height="5.6" fill="#2563eb"/>
+<rect x="292.0" y="393.6" width="38" height="0.8" fill="#1c2536"/>
+<rect x="292.0" y="393.2" width="38" height="0.4" fill="#0f766e"/>
+<rect x="292.0" y="392.8" width="38" height="0.4" fill="#d97706"/>
+<text x="311.0" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">cu+omp</text>
+<text x="503.0" y="432" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#141c2b">k = 3</text>
+<rect x="400.7" y="389.8" width="38" height="10.2" fill="#2563eb"/>
+<rect x="400.7" y="200.7" width="38" height="189.1" fill="#1c2536"/>
+<rect x="400.7" y="200.7" width="38" height="0.0" fill="#0f766e"/>
+<rect x="400.7" y="199.4" width="38" height="1.3" fill="#d97706"/>
+<text x="419.7" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">serial</text>
+<rect x="456.7" y="395.0" width="38" height="5.0" fill="#2563eb"/>
+<rect x="456.7" y="317.7" width="38" height="77.3" fill="#1c2536"/>
+<rect x="456.7" y="317.7" width="38" height="0.0" fill="#0f766e"/>
+<rect x="456.7" y="317.1" width="38" height="0.6" fill="#d97706"/>
+<text x="475.7" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">omp</text>
+<rect x="512.7" y="390.0" width="38" height="10.0" fill="#2563eb"/>
+<rect x="512.7" y="388.7" width="38" height="1.3" fill="#1c2536"/>
+<rect x="512.7" y="388.2" width="38" height="0.6" fill="#0f766e"/>
+<rect x="512.7" y="387.0" width="38" height="1.2" fill="#d97706"/>
+<text x="531.7" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">cuda</text>
+<rect x="568.7" y="395.0" width="38" height="5.0" fill="#2563eb"/>
+<rect x="568.7" y="393.7" width="38" height="1.3" fill="#1c2536"/>
+<rect x="568.7" y="393.1" width="38" height="0.6" fill="#0f766e"/>
+<rect x="568.7" y="392.5" width="38" height="0.6" fill="#d97706"/>
+<text x="587.7" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">cu+omp</text>
+<text x="779.7" y="432" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#141c2b">k = 4</text>
+<rect x="677.3" y="386.7" width="38" height="13.3" fill="#2563eb"/>
+<rect x="677.3" y="84.0" width="38" height="302.7" fill="#1c2536"/>
+<rect x="677.3" y="84.0" width="38" height="0.0" fill="#0f766e"/>
+<rect x="677.3" y="82.4" width="38" height="1.6" fill="#d97706"/>
+<text x="696.3" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">serial</text>
+<rect x="733.3" y="393.2" width="38" height="6.8" fill="#2563eb"/>
+<rect x="733.3" y="264.6" width="38" height="128.6" fill="#1c2536"/>
+<rect x="733.3" y="264.6" width="38" height="0.0" fill="#0f766e"/>
+<rect x="733.3" y="263.8" width="38" height="0.8" fill="#d97706"/>
+<text x="752.3" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">omp</text>
+<rect x="789.3" y="385.8" width="38" height="14.2" fill="#2563eb"/>
+<rect x="789.3" y="383.9" width="38" height="1.9" fill="#1c2536"/>
+<rect x="789.3" y="383.1" width="38" height="0.8" fill="#0f766e"/>
+<rect x="789.3" y="381.4" width="38" height="1.7" fill="#d97706"/>
+<text x="808.3" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">cuda</text>
+<rect x="845.3" y="393.3" width="38" height="6.7" fill="#2563eb"/>
+<rect x="845.3" y="391.5" width="38" height="1.9" fill="#1c2536"/>
+<rect x="845.3" y="390.7" width="38" height="0.8" fill="#0f766e"/>
+<rect x="845.3" y="389.8" width="38" height="0.9" fill="#d97706"/>
+<text x="864.3" y="414" text-anchor="middle" font-size="10" font-family="monospace" fill="#52627a">cu+omp</text>
+<rect x="180" y="464" width="12" height="12" fill="#2563eb"/><text x="198" y="474" font-size="11" font-family="sans-serif" fill="#141c2b">hash_sample</text>
+<rect x="345" y="464" width="12" height="12" fill="#1c2536"/><text x="363" y="474" font-size="11" font-family="sans-serif" fill="#141c2b">matvec</text>
+<rect x="510" y="464" width="12" height="12" fill="#0f766e"/><text x="528" y="474" font-size="11" font-family="sans-serif" fill="#141c2b">transfer</text>
+<rect x="675" y="464" width="12" height="12" fill="#d97706"/><text x="693" y="474" font-size="11" font-family="sans-serif" fill="#141c2b">encoding</text>
+</svg>
