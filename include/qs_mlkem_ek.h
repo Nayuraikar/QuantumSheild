@@ -47,6 +47,12 @@ int qs_mlkem_keygen_ek_batch_cuda(const uint8_t *seeds_d, size_t key_count, int 
                                   uint8_t *eks, qs_mapping_mode_t mapping,
                                   qs_reduction_mode_t reduction,
                                   qs_mlkem_ek_timing_t *timing);
+#ifdef QS_HAVE_OPENMP
+int qs_mlkem_keygen_ek_batch_cuda_openmp(const uint8_t *seeds_d, size_t key_count, int k,
+                                         uint8_t *eks, qs_mapping_mode_t mapping,
+                                         qs_reduction_mode_t reduction, int thread_count,
+                                         qs_mlkem_ek_timing_t *timing);
+#endif
 #endif
 
 #ifdef __cplusplus

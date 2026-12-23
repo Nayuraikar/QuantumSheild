@@ -270,4 +270,71 @@ int qs_mlkem_keygen_ek_batch_cuda(const uint8_t *seeds_d, size_t key_count, int 
     free(res);
     return 0;
 }
+
+#ifdef QS_HAVE_OPENMP
+int qs_mlkem_keygen_ek_batch_cuda_openmp(const uint8_t *seeds_d, size_t key_count, int k,
+                                         uint8_t *eks, qs_mapping_mode_t mapping,
+                                         qs_reduction_mode_t reduction, int thread_count,
+                                         qs_mlkem_ek_timing_t *timing)
+{
+    if (timing) memset(timing, 0, sizeof(*timing));
+    if (key_count == 0U) return 0;
+    if (seeds_d == NULL || eks == NULL || k < 2 || k > QS_MATVEC_MAX_K ||
+        thread_count < 1 || key_count > (size_t)LLONG_MAX) {
+        return -1;
+    }
+
+    qs_matvec_ntt_domain_key_t *keys = (qs_matvec_ntt_domain_key_t *)malloc(
+        key_count * sizeof(qs_matvec_ntt_domain_key_t));
+    qs_matvec_result_t *res = (qs_matvec_result_t *)malloc(
+        key_count * sizeof(qs_matvec_result_t));
+    if (!keys || !res) {
+        free(keys);
+        free(res);
+        return -1;
+    }
+
+    const double t0 = now_ms();
+#pragma omp parallel for num_threads(thread_count) schedule(static)
+    for (long long i = 0; i < (long long)key_count; ++i) {
+        keys[i].k = k;
+        expand_seed_and_sample_se(seeds_d + (size_t)i * 32U, k, keys[i].rho,
+                                  keys[i].secret, keys[i].error);
+    }
+    const double t1 = now_ms();
+
+    qs_stage3_timing_t s3t;
+    int rc = qs_cuda_matvec_ntt_domain(keys, key_count, res, mapping, reduction, &s3t);
+    if (rc != 0) {
+        free(keys);
+        free(res);
+        return -1;
+    }
+
+    const double t2 = now_ms();
+    const size_t ek_bytes = (size_t)k * 384U + 32U;
+    int enc_failed = 0;
+#pragma omp parallel for num_threads(thread_count) reduction(|:enc_failed) schedule(static)
+    for (long long i = 0; i < (long long)key_count; ++i) {
+        if (qs_mlkem_encode_ek(res[i].value, k, keys[i].rho,
+                               eks + (size_t)i * ek_bytes) != 0) {
+            enc_failed = 1;
+        }
+    }
+    const double t3 = now_ms();
+
+    if (timing) {
+        timing->cpu_hash_sample_ms = t1 - t0;
+        timing->gpu_gen_ms = s3t.generation_ms;
+        timing->gpu_transfer_ms = s3t.transfer_ms;
+        timing->gpu_compute_ms = s3t.compute_ms;
+        timing->encode_ms = t3 - t2;
+        timing->end_to_end_ms = t3 - t0;
+    }
+
+    free(keys);
+    free(res);
+    return enc_failed ? -1 : 0;
+}
+#endif
 #endif

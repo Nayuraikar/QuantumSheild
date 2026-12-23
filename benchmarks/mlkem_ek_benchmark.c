@@ -252,6 +252,38 @@ int main(int argc, char **argv)
                 write_metric_rows(csv, "cuda_ek", k, key_count, 1, "encoding", e_s, repeats, cpu_model, cores);
                 write_metric_rows(csv, "cuda_ek", k, key_count, 1, "end_to_end", t_s, repeats, cpu_model, cores);
                 fflush(csv);
+
+#ifdef QS_HAVE_OPENMP
+                const int omp_th[] = {1, 2, 4, 8};
+                for (size_t ti = 0U; ti < 4U; ++ti) {
+                    const int th = omp_th[ti];
+                    if (qs_mlkem_keygen_ek_batch_cuda_openmp(seeds, key_count, k, got_eks,
+                            QS_MAP_PER_BUTTERFLY_SMEM, QS_RED_MOD_Q, th, NULL) != 0 ||
+                        memcmp(ref_eks, got_eks, key_count * ek_bytes) != 0) {
+                        fprintf(stderr, "CUDA+OpenMP ek mismatch k=%d keys=%zu th=%d\n", k, key_count, th);
+                        return 1;
+                    }
+                    for (int r = 0; r < total; ++r) {
+                        qs_mlkem_ek_timing_t tm;
+                        if (qs_mlkem_keygen_ek_batch_cuda_openmp(seeds, key_count, k, got_eks,
+                                QS_MAP_PER_BUTTERFLY_SMEM, QS_RED_MOD_Q, th, &tm) != 0) return 1;
+                        if (r >= warmups) {
+                            const int idx = r - warmups;
+                            h_s[idx] = tm.cpu_hash_sample_ms;
+                            m_s[idx] = tm.gpu_gen_ms + tm.gpu_compute_ms;
+                            x_s[idx] = tm.gpu_transfer_ms;
+                            e_s[idx] = tm.encode_ms;
+                            t_s[idx] = tm.end_to_end_ms;
+                        }
+                    }
+                    write_metric_rows(csv, "cuda_ek_omp", k, key_count, th, "hash_sample", h_s, repeats, cpu_model, cores);
+                    write_metric_rows(csv, "cuda_ek_omp", k, key_count, th, "matvec", m_s, repeats, cpu_model, cores);
+                    write_metric_rows(csv, "cuda_ek_omp", k, key_count, th, "transfer", x_s, repeats, cpu_model, cores);
+                    write_metric_rows(csv, "cuda_ek_omp", k, key_count, th, "encoding", e_s, repeats, cpu_model, cores);
+                    write_metric_rows(csv, "cuda_ek_omp", k, key_count, th, "end_to_end", t_s, repeats, cpu_model, cores);
+                    fflush(csv);
+                }
+#endif
             }
 #endif
 

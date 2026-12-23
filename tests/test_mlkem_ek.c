@@ -102,6 +102,19 @@ int main(void)
                        mnames[m], k, count, t_cuda.cpu_hash_sample_ms, t_cuda.gpu_gen_ms,
                        t_cuda.gpu_compute_ms, t_cuda.encode_ms, t_cuda.end_to_end_ms);
             }
+#ifdef QS_HAVE_OPENMP
+            qs_mlkem_ek_timing_t t_cuda_omp;
+            if (qs_mlkem_keygen_ek_batch_cuda_openmp(seeds, count, k, got_eks,
+                    QS_MAP_PER_BUTTERFLY_SMEM, QS_RED_MOD_Q, 4, &t_cuda_omp) != 0 ||
+                memcmp(got_eks, exp_eks, count * ek_len) != 0) {
+                fprintf(stderr, "CUDA+OpenMP batch mismatch for k=%d\n", k);
+                free(seeds); free(exp_eks); free(got_eks);
+                return 1;
+            }
+            printf("Batch CUDA+OpenMP PASS: k=%d (%zu vectors, th=4) hash=%.3fms gpu_gen=%.3fms gpu_comp=%.3fms enc=%.3fms e2e=%.3fms\n",
+                   k, count, t_cuda_omp.cpu_hash_sample_ms, t_cuda_omp.gpu_gen_ms,
+                   t_cuda_omp.gpu_compute_ms, t_cuda_omp.encode_ms, t_cuda_omp.end_to_end_ms);
+#endif
         }
 #endif
 
